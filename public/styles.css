@@ -1155,3 +1155,166 @@ body {
   align-items: center;
   gap: 8px;
 }
+
+/* Root Families View */
+.roots-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.roots-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.roots-filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.roots-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.root-card {
+  background-color: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.root-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.root-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.root-badge {
+  display: inline-flex;
+  align-items: center;
+  background-color: color-mix(in srgb, var(--primary) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--primary) 36%, transparent);
+  color: var(--primary);
+  padding: 3px 9px;
+  border-radius: 7px;
+  font-size: 0.875rem;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.root-meaning {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.root-progress {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.root-word-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.root-word-chip {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 10px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8125rem;
+  font-family: inherit;
+  color: var(--text);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+  text-align: left;
+}
+
+.root-word-chip:hover {
+  border-color: var(--primary);
+  background-color: var(--surface-muted);
+}
+
+.root-word-chip.is-mastered {
+  background-color: color-mix(in srgb, var(--success) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--success) 45%, transparent);
+}
+
+.root-word-chip.is-weak {
+  background-color: color-mix(in srgb, var(--error) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--error) 48%, transparent);
+}
+
+.root-chip-word {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.root-chip-mean {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.root-summary {
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  color: var(--text);
+  background-color: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  padding: 9px 11px;
+}
+
+.root-details {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.root-details > summary {
+  cursor: pointer;
+  user-select: none;
+  font-weight: 500;
+}
+
+.root-detail-list {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.root-detail-item {
+  background-color: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 8px 10px;
+  line-height: 1.55;
+  color: var(--text);
+}
+

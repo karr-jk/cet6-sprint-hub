@@ -1,5 +1,5 @@
 (() => {
-  const { VOCAB_BANK, MY_VOCAB_STORIES, JUNE26_VOCAB_STORIES } = window.CET6_DATA || {};
+  const { VOCAB_BANK, MY_VOCAB_STORIES, JUNE26_VOCAB_STORIES, ROOT_FAMILIES = [] } = window.CET6_DATA || {};
   if (!Array.isArray(VOCAB_BANK)) {
     throw new Error('CET6_DATA failed to load');
   }
@@ -100,6 +100,7 @@
   }
 
   const VALID_WORDS = new Set(VOCAB_BANK.map(w => w.word));
+  const VOCAB_BY_WORD = new Map(VOCAB_BANK.map(w => [w.word, w]));
 
   function sanitizeWordLog(raw) {
     const out = {};
@@ -127,6 +128,7 @@
   const DEFAULT_STATE = {
     vocabCategory: '全部词库',
     vocabMode: 'flashcard',
+    rootFilter: 'multi',
     weakOnly: false,
     searchQuery: '',
     wordLog: {},
@@ -146,7 +148,8 @@
     const s = isPlainObject(baseRaw) ? Object.assign({}, DEFAULT_STATE, baseRaw) : Object.assign({}, DEFAULT_STATE);
     const isWeakTab = s.vocabCategory === '错词本' || s.weakOnly === true;
     s.vocabCategory = isWeakTab ? '错词本' : '全部词库';
-    if (!['flashcard', 'quiz', 'list'].includes(s.vocabMode)) s.vocabMode = 'flashcard';
+    if (!['flashcard', 'quiz', 'list', 'roots'].includes(s.vocabMode)) s.vocabMode = 'flashcard';
+    if (!['multi', 'single', 'all'].includes(s.rootFilter)) s.rootFilter = 'multi';
     s.weakOnly = isWeakTab;
     s.searchQuery = typeof s.searchQuery === 'string' ? s.searchQuery : '';
     s.wordLog = sanitizeWordLog(s.wordLog);
@@ -870,7 +873,7 @@
   function renderVocabStory() {
     const panel = document.getElementById('vocab-story-panel');
     if (!panel) return;
-    if (state.vocabCategory !== '全部词库') {
+    if (state.vocabCategory !== '全部词库' || state.vocabMode === 'roots') {
       panel.classList.add('hidden');
       return;
     }
@@ -995,9 +998,11 @@
     const fcBtn = document.getElementById('mode-flashcard-btn');
     const qzBtn = document.getElementById('mode-quiz-btn');
     const lsBtn = document.getElementById('mode-list-btn');
+    const rtBtn = document.getElementById('mode-roots-btn');
     if (fcBtn) fcBtn.className = `btn btn-sm ${state.vocabMode === 'flashcard' ? 'btn-primary' : 'btn-ghost'}`;
     if (qzBtn) qzBtn.className = `btn btn-sm ${state.vocabMode === 'quiz' ? 'btn-primary' : 'btn-ghost'}`;
     if (lsBtn) lsBtn.className = `btn btn-sm ${state.vocabMode === 'list' ? 'btn-primary' : 'btn-ghost'}`;
+    if (rtBtn) rtBtn.className = `btn btn-sm ${state.vocabMode === 'roots' ? 'btn-primary' : 'btn-ghost'}`;
 
     const deck = getFilteredVocab();
     const masteredInDeck = deck.filter(w => state.masteredVocab[w.word]).length;
@@ -1011,7 +1016,20 @@
     const fcView = document.getElementById('vocab-flashcard-view');
     const qzView = document.getElementById('vocab-quiz-view');
     const lsView = document.getElementById('vocab-list-view');
-    if (!fcView || !qzView || !lsView) return;
+    const rtView = document.getElementById('vocab-roots-view');
+    if (!fcView || !qzView || !lsView || !rtView) return;
+
+    if (state.vocabMode === 'roots') {
+      fcView.classList.add('hidden');
+      qzView.classList.add('hidden');
+      lsView.classList.add('hidden');
+      rtView.classList.remove('hidden');
+      renderRootFamilies(rtView);
+      updateHeaderStats();
+      return;
+    }
+
+    rtView.classList.add('hidden');
 
     if (state.vocabMode === 'flashcard') {
       fcView.classList.remove('hidden');
@@ -1353,6 +1371,207 @@
     updateHeaderStats();
   }
 
+  function shortChineseMean(meanStr) {
+    let text = String(meanStr || '').trim();
+    text = text.replace(/^(?:(?:n\.\(pl\.\)|v\.-ing|v\.-ed|v-ing|v-ed|adj\.|adv\.|prep\.|conj\.|phr\.|vt\.|vi\.|v\.|n\.)(?:\/(?:n\.\(pl\.\)|v\.-ing|v\.-ed|v-ing|v-ed|adj\.|adv\.|prep\.|conj\.|phr\.|vt\.|vi\.|v\.|n\.))*\s*)+/, '');
+    text = text.split(/[；;]/)[0].replace(/⚠️\s*/g, '').replace(/（[^）]*）/g, '').trim();
+    return text.length > 14 ? text.slice(0, 13) + '…' : text;
+  }
+
+  function renderRootFamilies(container) {
+    if (!container) return;
+    const isWeakScope = state.vocabCategory === '错词本' || state.weakOnly;
+    const q = (state.searchQuery || '').trim().toLowerCase();
+
+    const baseMatched = ROOT_FAMILIES.filter(fam => {
+      if (isWeakScope && !fam.words.some(w => state.weakVocab[w])) return false;
+      if (!q) return true;
+      if (
+        fam.root.toLowerCase().includes(q) ||
+        fam.meaning.toLowerCase().includes(q) ||
+        fam.summary.toLowerCase().includes(q)
+      ) {
+        return true;
+      }
+      return fam.words.some(w => {
+        if (w.toLowerCase().includes(q)) return true;
+        const item = VOCAB_BY_WORD.get(w);
+        if (!item) return false;
+        return (
+          (item.mean && item.mean.toLowerCase().includes(q)) ||
+          (item.root && item.root.toLowerCase().includes(q)) ||
+          (item.hook && item.hook.toLowerCase().includes(q))
+        );
+      });
+    });
+
+    const multiMatched = baseMatched.filter(f => f.tier === 'multi').length;
+    const singleMatched = baseMatched.filter(f => f.tier === 'single').length;
+    const allMatched = baseMatched.length;
+    const visibleFamilies = state.rootFilter === 'all'
+      ? baseMatched
+      : baseMatched.filter(f => f.tier === state.rootFilter);
+
+    const uniqueWords = new Set();
+    visibleFamilies.forEach(fam => fam.words.forEach(w => uniqueWords.add(w)));
+    let masteredUnique = 0;
+    uniqueWords.forEach(w => {
+      if (state.masteredVocab[w]) masteredUnique++;
+    });
+
+    const statusEl = document.getElementById('vocab-status-text');
+    if (statusEl) {
+      statusEl.textContent = `当前显示：${visibleFamilies.length} 组词根家族 · 涉及 ${uniqueWords.size} 词（已掌握 ${masteredUnique} 词）`;
+    }
+
+    const toolbarHtml = `
+      <div class="roots-toolbar">
+        <div class="roots-filter-group">
+          <button type="button" data-root-filter="multi" class="btn btn-sm ${state.rootFilter === 'multi' ? 'btn-primary' : 'btn-ghost'}">🔥 多词联动 (${multiMatched})</button>
+          <button type="button" data-root-filter="single" class="btn btn-sm ${state.rootFilter === 'single' ? 'btn-primary' : 'btn-ghost'}">🌱 独根拓展 (${singleMatched})</button>
+          <button type="button" data-root-filter="all" class="btn btn-sm ${state.rootFilter === 'all' ? 'btn-primary' : 'btn-ghost'}">📚 全部词根 (${allMatched})</button>
+        </div>
+        <span class="text-xs text-muted">点击任意单词芯片直达完整记忆卡</span>
+      </div>
+    `;
+
+    let bodyHtml = '';
+    if (visibleFamilies.length === 0) {
+      if (isWeakScope && allMatched === 0 && !q) {
+        bodyHtml = `<div class="empty-state">
+          <div style="font-size:1rem;font-weight:600">错词本目前为空 🎉</div>
+          <div class="text-xs text-muted">点击上方「全部词库」返回背词，或将模糊/答错的词加入错词本</div>
+          <button id="roots-back-all-btn" type="button" class="btn btn-sm btn-primary-soft">返回全部词库</button>
+        </div>`;
+      } else if (q && allMatched === 0) {
+        bodyHtml = `<div class="empty-state">
+          <div style="font-size:1rem;font-weight:600">未找到匹配词根或单词 🔍</div>
+          <div class="text-xs text-muted">当前搜索词 “${escapeHtml(state.searchQuery.trim())}” 暂无匹配项</div>
+          <button id="roots-clear-search-btn" type="button" class="btn btn-sm btn-ghost">清空搜索</button>
+        </div>`;
+      } else {
+        bodyHtml = `<div class="empty-state">
+          <div style="font-size:1rem;font-weight:600">当前子筛选下暂无匹配词根</div>
+          <div class="text-xs text-muted">可切换查看全部词根分组（共 ${allMatched} 组匹配）</div>
+          <button id="roots-show-all-btn" type="button" class="btn btn-sm btn-primary-soft">查看全部词根</button>
+        </div>`;
+      }
+    } else {
+      const cardsHtml = visibleFamilies.map(fam => {
+        const orderedWords = isWeakScope
+          ? [...fam.words].sort((a, b) => (state.weakVocab[b] ? 1 : 0) - (state.weakVocab[a] ? 1 : 0))
+          : fam.words;
+        const famMastered = fam.words.filter(w => state.masteredVocab[w]).length;
+        const famWeak = fam.words.filter(w => state.weakVocab[w]).length;
+
+        const chipsHtml = orderedWords.map(w => {
+          const item = VOCAB_BY_WORD.get(w);
+          const isM = !!state.masteredVocab[w];
+          const isW = !!state.weakVocab[w];
+          const statusCls = isM ? ' is-mastered' : isW ? ' is-weak' : '';
+          const icon = isM ? '✓ ' : isW ? '⚠ ' : '';
+          const shortMean = item ? shortChineseMean(item.mean) : '';
+          return `<button type="button" data-root-word="${escapeHtml(w)}" class="root-word-chip${statusCls}" title="点击查看 ${escapeHtml(w)} 完整记忆卡">
+            <span class="root-chip-word">${icon}${escapeHtml(w)}</span>
+            <span class="root-chip-mean">${escapeHtml(shortMean)}</span>
+          </button>`;
+        }).join('');
+
+        let detailsHtml = '';
+        if (fam.tier === 'multi') {
+          const detailItems = orderedWords.map(w => {
+            const item = VOCAB_BY_WORD.get(w);
+            if (!item) return '';
+            return `<div class="root-detail-item"><strong>${escapeHtml(w)}</strong>：${formatPosText(item.root)}<div class="text-xs text-muted" style="margin-top:3px">⚡ ${escapeHtml(item.hook)}</div></div>`;
+          }).join('');
+          detailsHtml = `<details class="root-details"><summary>展开原词逐条词根拆解（${orderedWords.length} 词）</summary><div class="root-detail-list">${detailItems}</div></details>`;
+        }
+
+        return `
+          <article class="root-card">
+            <div class="root-card-head">
+              <div class="root-title-group">
+                <span class="root-badge">${escapeHtml(fam.root)}</span>
+                <span class="root-meaning">${escapeHtml(fam.meaning)}</span>
+              </div>
+              <span class="root-progress">${famMastered} / ${fam.words.length} 已掌握${famWeak ? ` · 错词 ${famWeak}` : ''}</span>
+            </div>
+            <div class="root-word-chips">${chipsHtml}</div>
+            <div class="root-summary">${formatPosText(fam.summary)}</div>
+            ${detailsHtml}
+          </article>
+        `;
+      }).join('');
+      bodyHtml = `<div class="roots-grid">${cardsHtml}</div>`;
+    }
+
+    container.innerHTML = toolbarHtml + bodyHtml;
+
+    container.querySelectorAll('[data-root-filter]').forEach(btn => {
+      btn.onclick = () => {
+        const nextFilter = btn.dataset.rootFilter;
+        if (['multi', 'single', 'all'].includes(nextFilter)) {
+          state.rootFilter = nextFilter;
+          persist();
+          renderVocab();
+        }
+      };
+    });
+
+    container.querySelectorAll('[data-root-word]').forEach(btn => {
+      btn.onclick = () => {
+        const targetWord = btn.dataset.rootWord;
+        if (!VOCAB_BY_WORD.has(targetWord)) return;
+        if ((state.vocabCategory === '错词本' || state.weakOnly) && !state.weakVocab[targetWord]) {
+          state.vocabCategory = '全部词库';
+          state.weakOnly = false;
+        }
+        state.searchQuery = '';
+        const searchInput = document.getElementById('vocab-search');
+        if (searchInput) searchInput.value = '';
+        state.vocabMode = 'flashcard';
+        const targetDeck = getFilteredVocab();
+        const foundIdx = targetDeck.findIndex(w => w.word === targetWord);
+        state.cardIndex = foundIdx >= 0 ? foundIdx : 0;
+        state.showCardBack = true;
+        persist();
+        renderVocab();
+      };
+    });
+
+    const backAllBtn = document.getElementById('roots-back-all-btn');
+    if (backAllBtn) {
+      backAllBtn.onclick = () => {
+        state.vocabCategory = '全部词库';
+        state.weakOnly = false;
+        state.cardIndex = 0;
+        state.showCardBack = false;
+        persist();
+        renderVocab();
+      };
+    }
+
+    const clearSearchBtn = document.getElementById('roots-clear-search-btn');
+    if (clearSearchBtn) {
+      clearSearchBtn.onclick = () => {
+        state.searchQuery = '';
+        const si = document.getElementById('vocab-search');
+        if (si) si.value = '';
+        persist();
+        renderVocab();
+      };
+    }
+
+    const showAllBtn = document.getElementById('roots-show-all-btn');
+    if (showAllBtn) {
+      showAllBtn.onclick = () => {
+        state.rootFilter = 'all';
+        persist();
+        renderVocab();
+      };
+    }
+  }
+
   function applyTheme(theme) {
     const t = theme === 'light' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', t);
@@ -1555,6 +1774,11 @@
     });
     bindClick('mode-list-btn', () => {
       state.vocabMode = 'list';
+      persist();
+      renderVocab();
+    });
+    bindClick('mode-roots-btn', () => {
+      state.vocabMode = 'roots';
       persist();
       renderVocab();
     });
