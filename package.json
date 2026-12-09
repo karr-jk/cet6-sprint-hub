@@ -1,0 +1,13 @@
+{
+  "name": "cet6-sync-hub",
+  "version": "2.0.0",
+  "description": "CET-6 Core High-Frequency Vocabulary Sprint Hub with Cross-Device LWW Sync",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node tests/sync.test.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

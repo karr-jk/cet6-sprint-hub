@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>CET-6 核心高频词突击 · Sprint Hub</title>
+  <meta name="description" content="英语六级核心高频词突击：闪卡、词表、词性测验、故事剧场与双端实时同步。" />
+  <meta name="theme-color" content="#0e1116" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-block">
+        <div class="brand-title-row">
+          <h1 class="app-title">CET-6 核心高频词突击</h1>
+          <span class="target-badge" title="2026-12-12 15:00 考试目标">424 → 450+</span>
+        </div>
+        <div class="meta-row">
+          <span id="countdownText" class="meta-chip">距 12/12 15:00 · 计算中</span>
+          <span id="progressSummary" class="meta-chip">总词数 213 · 已掌握 0 · 生疏 0</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="syncBtn" type="button" class="btn btn-sync" aria-label="手机扫码与双端同步">
+          <span id="syncDot" class="status-dot dot-local"></span>
+          <span id="syncBtnLabel">📱 手机扫码同步</span>
+        </button>
+        <button id="themeBtn" type="button" class="btn btn-ghost" aria-label="切换深浅主题">🌓 主题</button>
+        <button id="dataBtn" type="button" class="btn btn-ghost" aria-label="导入导出与加词">⚙ 词库/备份</button>
+      </div>
+    </header>
+
+    <div id="syncBanner" class="sync-banner hidden" role="status">
+      <span id="syncBannerText"></span>
+      <button id="forceSyncBtn" type="button" class="btn-mini">⚡ 立即同步</button>
+    </div>
+
+    <nav class="mode-tabs" role="tablist" aria-label="学习模式">
+      <button class="tab-btn active" data-mode="flashcard" role="tab" aria-selected="true">🃏 闪卡突击</button>
+      <button class="tab-btn" data-mode="list" role="tab" aria-selected="false">📋 词汇列表</button>
+      <button class="tab-btn" data-mode="quiz" role="tab" aria-selected="false">⚡ 词性测验</button>
+      <button class="tab-btn" data-mode="story" role="tab" aria-selected="false">🎭 故事剧场</button>
+    </nav>
+
+    <section id="filterBar" class="filter-bar" aria-label="筛选与搜索">
+      <div class="filter-group">
+        <select id="catFilter" class="select-input" aria-label="选择词库分类"></select>
+        <select id="statusFilter" class="select-input" aria-label="按掌握状态筛选">
+          <option value="all">全部状态</option>
+          <option value="unmastered">未掌握 (未标+生疏)</option>
+          <option value="weak">仅生疏</option>
+          <option value="mastered">已掌握</option>
+          <option value="none">未标记</option>
+        </select>
+      </div>
+      <div class="filter-group filter-search-group">
+        <input id="searchInput" type="search" class="text-input" placeholder="搜索单词 / 释义 / 词根 / 考点..." aria-label="搜索单词" />
+        <button id="weakFirstBtn" type="button" class="btn btn-toggle" title="生疏与未标记词优先排序">生疏优先</button>
+        <button id="shuffleBtn" type="button" class="btn btn-toggle" title="打乱当前顺序">乱序</button>
+      </div>
+    </section>
+
+    <main id="mainStage" class="main-stage">
+      <!-- Flashcard View -->
+      <section id="view-flashcard" class="view-panel active">
+        <div class="deck-status-row">
+          <span id="deckCounter" class="muted-text">0 / 0</span>
+          <span id="cardProgressBarWrap" class="mini-progress-wrap" aria-hidden="true">
+            <span id="cardProgressFill" class="mini-progress-fill"></span>
+          </span>
+          <span id="deckHint" class="muted-text">空格翻卡 · 1生疏 · 2掌握</span>
+        </div>
+
+        <div id="flashcardBox" class="flashcard" tabindex="0" role="button" aria-label="点击翻转卡片查看详解">
+          <div class="card-head">
+            <div class="card-badges">
+              <span id="fcPos" class="pos-badge">v.</span>
+              <span id="fcCat" class="cat-badge">我的生词本</span>
+              <span id="fcStateBadge" class="state-badge">未标记</span>
+            </div>
+            <button id="fcSpeakBtn" type="button" class="btn-icon" title="朗读单词发音" aria-label="朗读单词发音">🔊 朗读</button>
+          </div>
+
+          <div class="card-word-block">
+            <div id="fcWord" class="fc-word">—</div>
+            <div id="fcIpa" class="fc-ipa">—</div>
+          </div>
+
+          <div id="fcFrontPrompt" class="fc-prompt">点击卡片或按空格键显示释义与 13 维助记</div>
+
+          <div id="fcDetails" class="fc-details hidden">
+            <div class="detail-primary">
+              <div id="fcMean" class="fc-mean"></div>
+              <div id="fcTip" class="fc-tip"></div>
+            </div>
+
+            <div class="detail-grid">
+              <div class="detail-item">
+                <span class="detail-label">记忆钩子</span>
+                <p id="fcHook" class="detail-val"></p>
+              </div>
+              <div class="detail-item">
+                <span class="detail-label">画面场景</span>
+                <p id="fcScene" class="detail-val"></p>
+              </div>
+              <div class="detail-item">
+                <span class="detail-label">词根派生</span>
+                <p id="fcRoot" class="detail-val"></p>
+              </div>
+              <div class="detail-item">
+                <span class="detail-label">近义替换</span>
+                <p id="fcSyn" class="detail-val"></p>
+              </div>
+              <div class="detail-item detail-span-2">
+                <span class="detail-label">形近易混</span>
+                <p id="fcConfuse" class="detail-val"></p>
+              </div>
+            </div>
+
+            <div class="detail-example">
+              <div class="ex-head">
+                <span class="detail-label">真题级例句</span>
+                <button id="fcSpeakExBtn" type="button" class="btn-mini" title="朗读例句">🔊 读例句</button>
+              </div>
+              <p id="fcEx" class="ex-en"></p>
+              <p id="fcCn" class="ex-cn"></p>
+            </div>
+          </div>
+        </div>
+
+        <div class="flashcard-controls">
+          <button id="prevCardBtn" type="button" class="btn btn-secondary">← 上一词</button>
+          <button id="markWeakBtn" type="button" class="btn btn-weak">⚠ 生疏 (1)</button>
+          <button id="markMasteredBtn" type="button" class="btn btn-mastered">✓ 掌握 (2)</button>
+          <button id="nextCardBtn" type="button" class="btn btn-secondary">下一词 →</button>
+        </div>
+      </section>
+
+      <!-- Word List View -->
+      <section id="view-list" class="view-panel">
+        <div class="list-summary-row">
+          <span id="listCountText" class="muted-text">显示 0 词</span>
+          <button id="expandAllBtn" type="button" class="btn-mini">展开/收起全部</button>
+        </div>
+        <div id="wordListContainer" class="word-list"></div>
+      </section>
+
+      <!-- Quiz View -->
+      <section id="view-quiz" class="view-panel">
+        <div class="quiz-setup-bar">
+          <select id="quizScopeSelect" class="select-input" aria-label="测验范围">
+            <option value="filtered">按当前筛选词库</option>
+            <option value="weak">生疏+未掌握专项</option>
+            <option value="all">全库 213+ 词</option>
+          </select>
+          <select id="quizDirSelect" class="select-input" aria-label="测验题型">
+            <option value="en2cn">英 → 中</option>
+            <option value="cn2en">中 → 英</option>
+            <option value="mixed">混合出题</option>
+          </select>
+          <select id="quizLenSelect" class="select-input" aria-label="题量">
+            <option value="10">10 题</option>
+            <option value="20">20 题</option>
+            <option value="30">30 题</option>
+          </select>
+          <label class="checkbox-pill">
+            <input id="quizAutoMaster" type="checkbox" checked />
+            <span>答对标掌握</span>
+          </label>
+          <button id="startQuizBtn" type="button" class="btn btn-primary">开始测验</button>
+        </div>
+
+        <div id="quizCard" class="quiz-card">
+          <div id="quizProgressRow" class="quiz-progress-row">
+            <span id="quizIndexText" class="muted-text">准备就绪</span>
+            <span id="quizScoreText" class="muted-text">得分 0 / 0</span>
+          </div>
+          <div id="quizQuestionArea" class="quiz-question-area">
+            <p class="muted-text">点击「开始测验」，干扰项将优先匹配同词性单词（n. / v. / adj. / adv.），答错会自动记入生疏并同步。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Story Theater View -->
+      <section id="view-story" class="view-panel">
+        <div class="story-controls">
+          <div class="story-series-tabs">
+            <button id="seriesMyBtn" type="button" class="btn btn-toggle active" data-series="my">我的生词本剧场 (1–13)</button>
+            <button id="seriesJuneBtn" type="button" class="btn btn-toggle" data-series="june26">26年6月真题剧场 (1–7)</button>
+          </div>
+          <div id="storyChapterStrip" class="chapter-strip"></div>
+        </div>
+
+        <article id="storyStage" class="story-stage">
+          <div class="story-header">
+            <div>
+              <h2 id="storyTitle" class="story-title">—</h2>
+              <p id="storyTheme" class="muted-text">—</p>
+            </div>
+            <span id="storyStat" class="cat-badge">0/0 已掌握</span>
+          </div>
+          <div id="storyBody" class="story-body"></div>
+          <p class="story-tip-note muted-text">点击故事中任意高亮单词，即可查看完整释义并随时切换「掌握 / 生疏」。</p>
+        </article>
+
+        <div id="storyInspector" class="story-inspector hidden">
+          <div class="inspector-head">
+            <div>
+              <span id="inspWord" class="insp-word"></span>
+              <span id="inspIpa" class="muted-text"></span>
+              <span id="inspPos" class="pos-badge"></span>
+            </div>
+            <div class="inspector-actions">
+              <button id="inspSpeakBtn" type="button" class="btn-mini">🔊</button>
+              <button id="inspWeakBtn" type="button" class="btn-mini btn-weak">生疏</button>
+              <button id="inspMasterBtn" type="button" class="btn-mini btn-mastered">掌握</button>
+              <button id="inspCloseBtn" type="button" class="btn-mini">✕</button>
+            </div>
+          </div>
+          <p id="inspMean" class="insp-mean"></p>
+          <p id="inspTip" class="insp-sub"></p>
+          <p id="inspHook" class="insp-sub"></p>
+          <p id="inspEx" class="insp-ex"></p>
+          <p id="inspCn" class="insp-sub"></p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Sync & QR Modal -->
+  <div id="syncModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="syncModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h2 id="syncModalTitle">📱 双端互联同步</h2>
+        <button id="closeSyncModal" type="button" class="btn-icon" aria-label="关闭同步窗口">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">输入同一组同步口令，手机与电脑即可通过逐词 LWW 时间戳自动同步进度；或直接用手机微信/浏览器扫描下方二维码一键接入当前进度并开启实时互联。</p>
+
+        <div class="sync-form-row">
+          <input id="roomPassInput" type="text" class="text-input" placeholder="输入同步口令（如 sprint450）" autocomplete="off" />
+          <button id="genPassBtn" type="button" class="btn btn-secondary">随机</button>
+          <button id="joinRoomBtn" type="button" class="btn btn-primary">加入/切换</button>
+        </div>
+
+        <div class="sync-status-box">
+          <div>
+            <strong>当前状态：</strong><span id="modalSyncEngineStatus">未连接房间（仅本机存储）</span>
+          </div>
+          <div id="modalRoomIdHint" class="muted-text small-mono"></div>
+        </div>
+
+        <div id="qrSection" class="qr-section hidden">
+          <div class="qr-canvas-wrap">
+            <canvas id="qrCanvas" width="220" height="220"></canvas>
+          </div>
+          <div class="qr-actions">
+            <button id="copySyncLinkBtn" type="button" class="btn btn-secondary">复制双端直达链接</button>
+            <button id="manualSyncNowBtn" type="button" class="btn btn-primary">⚡ 立即双向同步</button>
+            <button id="leaveRoomBtn" type="button" class="btn btn-ghost">断开同步房间</button>
+          </div>
+          <p class="muted-text hint-small">提示：二维码已内嵌当前全部 213 词状态快照，扫码瞬间同步当前进度，并自动建立实时通道（同域优先 `/api/sync`，静态托管直连 `ntfy.sh`）。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Data / Backup / Add Word Modal -->
+  <div id="dataModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="dataModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h2 id="dataModalTitle">⚙ 词库管理与进度备份</h2>
+        <button id="closeDataModal" type="button" class="btn-icon" aria-label="关闭窗口">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="backup-actions">
+          <button id="exportJsonBtn" type="button" class="btn btn-primary">导出进度 JSON</button>
+          <label class="btn btn-secondary file-label">
+            导入 JSON 备份
+            <input id="importJsonInput" type="file" accept=".json,application/json" hidden />
+          </label>
+          <button id="resetProgressBtn" type="button" class="btn btn-weak">清空掌握标记</button>
+        </div>
+
+        <hr class="divider" />
+
+        <h3 class="sub-heading">+ 追加自定义生词到「我的生词本」</h3>
+        <form id="addWordForm" class="add-word-form">
+          <div class="form-row-2">
+            <input id="nwWord" type="text" class="text-input" placeholder="单词 (如 resilient)" required />
+            <input id="nwIpa" type="text" class="text-input" placeholder="音标 (可选，如 /rɪˈzɪliənt/)" />
+          </div>
+          <div class="form-row-2">
+            <select id="nwPos" class="select-input">
+              <option value="v.">v. 动词</option>
+              <option value="n.">n. 名词</option>
+              <option value="adj.">adj. 形容词</option>
+              <option value="adv.">adv. 副词</option>
+            </select>
+            <input id="nwMean" type="text" class="text-input" placeholder="中文释义 (如 有韧性的)" required />
+          </div>
+          <input id="nwTip" type="text" class="text-input" placeholder="考点/记忆提示 (可选)" />
+          <input id="nwEx" type="text" class="text-input" placeholder="英文例句 (可选)" />
+          <input id="nwCn" type="text" class="text-input" placeholder="例句译文 (可选)" />
+          <div class="form-submit-row">
+            <span id="addWordMsg" class="muted-text"></span>
+            <button type="submit" class="btn btn-primary">查重并加入</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="./data.js"></script>
+  <script src="./qrcode.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
