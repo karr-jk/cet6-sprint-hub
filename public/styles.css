@@ -508,6 +508,18 @@ body {
   background-color: color-mix(in srgb, var(--error) 24%, transparent);
 }
 
+.btn-danger {
+  background-color: var(--error);
+  border-color: transparent;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background-color: var(--error);
+  opacity: 0.9;
+}
+
 /* Controls & Search */
 .controls-row {
   display: flex;

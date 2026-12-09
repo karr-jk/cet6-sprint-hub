@@ -8,7 +8,7 @@
   const OLD_STORAGE_KEY = 'cet6_sprint_state_v1';
   const THEME_STORAGE_KEY = 'cet6_sprint_hub_theme_v3';
   const NTFY_BASE = 'https://ntfy.sh';
-  const VALID_CATS = ['全部', '我的生词本', '26年6月真题', '逻辑与态度', '学术与社会', '熟词僻义', '写译升级'];
+  const VALID_CATS = ['全部词库', '错词本'];
   const STATUS_RANK = { mastered: 3, weak: 2, none: 1 };
 
   // Pure-JS SHA-256 so passphrase room hashing works identically across HTTPS, localhost, and plain HTTP LAN
@@ -125,7 +125,7 @@
   }
 
   const DEFAULT_STATE = {
-    vocabCategory: '我的生词本',
+    vocabCategory: '全部词库',
     vocabMode: 'flashcard',
     weakOnly: false,
     searchQuery: '',
@@ -144,9 +144,10 @@
   function normalizeState(raw) {
     const baseRaw = isPlainObject(raw) ? raw : loadStore(OLD_STORAGE_KEY, DEFAULT_STATE);
     const s = isPlainObject(baseRaw) ? Object.assign({}, DEFAULT_STATE, baseRaw) : Object.assign({}, DEFAULT_STATE);
-    if (!VALID_CATS.includes(s.vocabCategory)) s.vocabCategory = '我的生词本';
+    const isWeakTab = s.vocabCategory === '错词本' || s.weakOnly === true;
+    s.vocabCategory = isWeakTab ? '错词本' : '全部词库';
     if (!['flashcard', 'quiz', 'list'].includes(s.vocabMode)) s.vocabMode = 'flashcard';
-    s.weakOnly = !!s.weakOnly;
+    s.weakOnly = isWeakTab;
     s.searchQuery = typeof s.searchQuery === 'string' ? s.searchQuery : '';
     s.wordLog = sanitizeWordLog(s.wordLog);
 
@@ -830,8 +831,8 @@
   let workingDeck = [...VOCAB_BANK];
   function getFilteredVocab() {
     const q = (state.searchQuery || '').trim().toLowerCase();
-    let list = workingDeck.filter(item => state.vocabCategory === '全部' || item.cat === state.vocabCategory);
-    if (state.weakOnly) {
+    let list = workingDeck;
+    if (state.vocabCategory === '错词本' || state.weakOnly) {
       list = list.filter(item => state.weakVocab[item.word]);
     }
     if (q) {
@@ -850,8 +851,11 @@
 
   function buildQuizQuestion() {
     const pool = getFilteredVocab();
-    const source = pool.length >= 1 ? pool : VOCAB_BANK;
-    const target = source[Math.floor(Math.random() * source.length)];
+    if (!pool.length) {
+      currentQuiz = null;
+      return;
+    }
+    const target = pool[Math.floor(Math.random() * pool.length)];
     const validPool = VOCAB_BANK.filter(
       w => w.word !== target.word && w.mean !== target.mean && !w.word.startsWith(target.word) && !target.word.startsWith(w.word)
     );
@@ -866,25 +870,15 @@
   function renderVocabStory() {
     const panel = document.getElementById('vocab-story-panel');
     if (!panel) return;
-    if (!['我的生词本', '26年6月真题', '全部'].includes(state.vocabCategory)) {
+    if (state.vocabCategory !== '全部词库') {
       panel.classList.add('hidden');
       return;
     }
     panel.classList.remove('hidden');
     const isOpen = !!state.showStoryPanel;
     const hideHints = !!state.hideStoryHints;
-    const myVocabTotal = VOCAB_BANK.filter(w => w.cat === '我的生词本').length;
-    const june26Total = VOCAB_BANK.filter(w => w.cat === '26年6月真题').length;
-
-    let stories = MY_VOCAB_STORIES;
-    let storyHeading = `📖 我的${myVocabTotal}词 · ${MY_VOCAB_STORIES.length}幕荒诞剧情串记`;
-    if (state.vocabCategory === '26年6月真题') {
-      stories = JUNE26_VOCAB_STORIES;
-      storyHeading = `📖 26年6月真题${june26Total}词 · ${JUNE26_VOCAB_STORIES.length}幕真题剧情串记`;
-    } else if (state.vocabCategory === '全部') {
-      stories = [...MY_VOCAB_STORIES, ...JUNE26_VOCAB_STORIES];
-      storyHeading = `📖 词本+真题 ${myVocabTotal + june26Total}词 · ${stories.length}幕剧情串记`;
-    }
+    const stories = [...MY_VOCAB_STORIES, ...JUNE26_VOCAB_STORIES];
+    const storyHeading = `📖 全部剧情串记 · ${stories.length}幕荒诞/真题剧场`;
 
     const activeIdx = Math.min(Math.max(0, Number(state.activeStoryIdx) || 0), stories.length - 1);
     const activeStory = stories[activeIdx];
@@ -954,8 +948,7 @@
     panel.querySelectorAll('.story-word-btn').forEach(btn => {
       btn.onclick = () => {
         const targetWord = btn.dataset.word;
-        const foundWord = VOCAB_BANK.find(w => w.word === targetWord);
-        state.vocabCategory = foundWord ? foundWord.cat : '我的生词本';
+        state.vocabCategory = '全部词库';
         state.weakOnly = false;
         state.searchQuery = '';
         const searchInput = document.getElementById('vocab-search');
@@ -972,8 +965,8 @@
   }
 
   function renderVocab() {
-    const myVocabCount = VOCAB_BANK.filter(w => w.cat === '我的生词本').length;
-    const june26Count = VOCAB_BANK.filter(w => w.cat === '26年6月真题').length;
+    const totalCount = VOCAB_BANK.length;
+    const weakCount = VOCAB_BANK.filter(w => state.weakVocab[w.word]).length;
     const filterEl = document.getElementById('vocab-cat-filters');
     if (!filterEl) return;
 
@@ -982,10 +975,13 @@
       const active = state.vocabCategory === c;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = active ? 'btn btn-sm btn-primary' : 'btn btn-sm btn-ghost';
-      btn.textContent = c === '我的生词本' ? `${c} (${myVocabCount})` : c === '26年6月真题' ? `${c} (${june26Count})` : c;
+      btn.className = active
+        ? (c === '错词本' ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-primary')
+        : 'btn btn-sm btn-ghost';
+      btn.textContent = c === '全部词库' ? `全部词库 (${totalCount})` : `错词本 (${weakCount})`;
       btn.onclick = () => {
         state.vocabCategory = c;
+        state.weakOnly = (c === '错词本');
         state.cardIndex = 0;
         state.showCardBack = false;
         state.activeStoryIdx = 0;
@@ -995,11 +991,6 @@
       };
       filterEl.appendChild(btn);
     });
-
-    const weakBtn = document.getElementById('toggle-weak-only');
-    if (weakBtn) {
-      weakBtn.className = state.weakOnly ? 'btn btn-sm btn-danger-soft' : 'btn btn-sm btn-ghost';
-    }
 
     const fcBtn = document.getElementById('mode-flashcard-btn');
     const qzBtn = document.getElementById('mode-quiz-btn');
@@ -1042,7 +1033,8 @@
              </div>`
           : `<div class="empty-state">
                <div style="font-size:1rem;font-weight:600">错词本目前为空 🎉</div>
-               <div class="text-xs text-muted">点击上方「错词本」关闭筛选，或做自测收集生词</div>
+               <div class="text-xs text-muted">点击上方「全部词库」返回背词，或将模糊/答错的词加入错词本</div>
+               <button id="back-all-vocab-btn" type="button" class="btn btn-sm btn-primary-soft">返回全部词库</button>
              </div>`;
         const clearBtn = document.getElementById('clear-search-btn');
         if (clearBtn) {
@@ -1053,6 +1045,18 @@
             state.cardIndex = 0;
             state.showCardBack = false;
             persist();
+            renderVocab();
+          };
+        }
+        const backAllBtn = document.getElementById('back-all-vocab-btn');
+        if (backAllBtn) {
+          backAllBtn.onclick = () => {
+            state.vocabCategory = '全部词库';
+            state.weakOnly = false;
+            state.cardIndex = 0;
+            state.showCardBack = false;
+            persist();
+            if (state.vocabMode === 'quiz') buildQuizQuestion();
             renderVocab();
           };
         }
@@ -1158,7 +1162,7 @@
       const qbox = document.getElementById('quiz-box');
       if (!qbox) return;
 
-      if ((state.weakOnly || (state.searchQuery && state.searchQuery.trim())) && deck.length === 0) {
+      if (!(currentQuiz && currentQuiz.answered !== null) && deck.length === 0) {
         const hasQuery = !!(state.searchQuery && state.searchQuery.trim());
         const safeQ = escapeHtml(state.searchQuery.trim());
         qbox.innerHTML = hasQuery
@@ -1169,7 +1173,8 @@
              </div>`
           : `<div class="empty-state">
                <div style="font-size:1rem;font-weight:600">错词本目前为空 🎉</div>
-               <div class="text-xs text-muted">点击上方「错词本」关闭筛选，即可继续自测</div>
+               <div class="text-xs text-muted">点击上方「全部词库」返回背词，或将模糊/答错的词加入错词本</div>
+               <button id="back-all-vocab-btn" type="button" class="btn btn-sm btn-primary-soft">返回全部词库</button>
              </div>`;
         const clearBtn = document.getElementById('clear-search-btn');
         if (clearBtn) {
@@ -1179,6 +1184,18 @@
             if (si) si.value = '';
             buildQuizQuestion();
             persist();
+            renderVocab();
+          };
+        }
+        const backAllBtn = document.getElementById('back-all-vocab-btn');
+        if (backAllBtn) {
+          backAllBtn.onclick = () => {
+            state.vocabCategory = '全部词库';
+            state.weakOnly = false;
+            state.cardIndex = 0;
+            state.showCardBack = false;
+            persist();
+            if (state.vocabMode === 'quiz') buildQuizQuestion();
             renderVocab();
           };
         }
@@ -1269,7 +1286,8 @@
              </div></div>`
           : `<div class="list-row"><div class="empty-state">
                <div style="font-size:1rem;font-weight:600">错词本目前为空 🎉</div>
-               <div class="text-xs text-muted">点击上方「错词本」关闭筛选，即可浏览全部词表</div>
+               <div class="text-xs text-muted">点击上方「全部词库」返回背词，或将模糊/答错的词加入错词本</div>
+               <button id="back-all-vocab-btn" type="button" class="btn btn-sm btn-primary-soft">返回全部词库</button>
              </div></div>`;
         const clearBtn = document.getElementById('clear-search-btn');
         if (clearBtn) {
@@ -1278,6 +1296,18 @@
             const si = document.getElementById('vocab-search');
             if (si) si.value = '';
             persist();
+            renderVocab();
+          };
+        }
+        const backAllBtn = document.getElementById('back-all-vocab-btn');
+        if (backAllBtn) {
+          backAllBtn.onclick = () => {
+            state.vocabCategory = '全部词库';
+            state.weakOnly = false;
+            state.cardIndex = 0;
+            state.showCardBack = false;
+            persist();
+            if (state.vocabMode === 'quiz') buildQuizQuestion();
             renderVocab();
           };
         }
@@ -1526,14 +1556,6 @@
     bindClick('mode-list-btn', () => {
       state.vocabMode = 'list';
       persist();
-      renderVocab();
-    });
-    bindClick('toggle-weak-only', () => {
-      state.weakOnly = !state.weakOnly;
-      state.cardIndex = 0;
-      state.showCardBack = false;
-      persist();
-      if (state.vocabMode === 'quiz') buildQuizQuestion();
       renderVocab();
     });
     bindClick('shuffle-vocab-btn', () => {
