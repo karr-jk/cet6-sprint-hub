@@ -149,7 +149,7 @@
     const isWeakTab = s.vocabCategory === '错词本' || s.weakOnly === true;
     s.vocabCategory = isWeakTab ? '错词本' : '全部词库';
     if (!['flashcard', 'quiz', 'list', 'roots'].includes(s.vocabMode)) s.vocabMode = 'flashcard';
-    if (!['multi', 'single', 'all'].includes(s.rootFilter)) s.rootFilter = 'multi';
+    if (!['multi', 'single', 'etym', 'all'].includes(s.rootFilter)) s.rootFilter = 'multi';
     s.weakOnly = isWeakTab;
     s.searchQuery = typeof s.searchQuery === 'string' ? s.searchQuery : '';
     s.wordLog = sanitizeWordLog(s.wordLog);
@@ -1407,6 +1407,7 @@
 
     const multiMatched = baseMatched.filter(f => f.tier === 'multi').length;
     const singleMatched = baseMatched.filter(f => f.tier === 'single').length;
+    const etymMatched = baseMatched.filter(f => f.tier === 'etym').length;
     const allMatched = baseMatched.length;
     const visibleFamilies = state.rootFilter === 'all'
       ? baseMatched
@@ -1428,8 +1429,9 @@
       <div class="roots-toolbar">
         <div class="roots-filter-group">
           <button type="button" data-root-filter="multi" class="btn btn-sm ${state.rootFilter === 'multi' ? 'btn-primary' : 'btn-ghost'}">🔥 多词联动 (${multiMatched})</button>
-          <button type="button" data-root-filter="single" class="btn btn-sm ${state.rootFilter === 'single' ? 'btn-primary' : 'btn-ghost'}">🌱 独根拓展 (${singleMatched})</button>
-          <button type="button" data-root-filter="all" class="btn btn-sm ${state.rootFilter === 'all' ? 'btn-primary' : 'btn-ghost'}">📚 全部词根 (${allMatched})</button>
+          <button type="button" data-root-filter="single" class="btn btn-sm ${state.rootFilter === 'single' ? 'btn-primary' : 'btn-ghost'}">🌱 经典独根 (${singleMatched})</button>
+          <button type="button" data-root-filter="etym" class="btn btn-sm ${state.rootFilter === 'etym' ? 'btn-primary' : 'btn-ghost'}">🧩 词源合成 (${etymMatched})</button>
+          <button type="button" data-root-filter="all" class="btn btn-sm ${state.rootFilter === 'all' ? 'btn-primary' : 'btn-ghost'}">📚 全部220词 (${allMatched})</button>
         </div>
         <span class="text-xs text-muted">点击任意单词芯片直达完整记忆卡</span>
       </div>
@@ -1510,7 +1512,7 @@
     container.querySelectorAll('[data-root-filter]').forEach(btn => {
       btn.onclick = () => {
         const nextFilter = btn.dataset.rootFilter;
-        if (['multi', 'single', 'all'].includes(nextFilter)) {
+        if (['multi', 'single', 'etym', 'all'].includes(nextFilter)) {
           state.rootFilter = nextFilter;
           persist();
           renderVocab();
