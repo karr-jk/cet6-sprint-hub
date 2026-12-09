@@ -249,16 +249,41 @@
   }
 
   function encodeWordLogV2(wordLog) {
-    const entries = [];
+    const valid = [];
     for (const [w, entry] of Object.entries(wordLog || {})) {
       if (!entry || !VOCAB_INDEX_MAP.has(w)) continue;
       const ts = Math.floor(Number(entry.ts) || 0);
       if (ts <= 0) continue;
       const idx = VOCAB_INDEX_MAP.get(w);
       const sChar = entry.s === 'mastered' ? 'M' : entry.s === 'weak' ? 'W' : 'N';
-      entries.push(idx.toString(36) + sChar + ts.toString(36));
+      valid.push({ idx, sChar, ts });
     }
-    return 'v2|' + entries.join('.');
+    const v2Str = 'v2|' + valid.map((e) => e.idx.toString(36) + e.sChar + e.ts.toString(36)).join('.');
+    if (v2Str.length <= 3600) return v2Str;
+
+    let minTs = valid[0].ts;
+    for (let i = 1; i < valid.length; i++) {
+      if (valid[i].ts < minTs) minTs = valid[i].ts;
+    }
+    const v3Str =
+      'v3|' +
+      minTs.toString(36) +
+      '|' +
+      valid.map((e) => e.idx.toString(36) + e.sChar + (e.ts - minTs).toString(36)).join('.');
+    if (v3Str.length <= 3400) return v3Str;
+
+    let minSec = Math.max(1, Math.floor(minTs / 1000));
+    const secs = valid.map((e) => {
+      const sec = Math.max(1, Math.floor(e.ts / 1000));
+      if (sec < minSec) minSec = sec;
+      return sec;
+    });
+    return (
+      'v3s|' +
+      minSec.toString(36) +
+      '|' +
+      valid.map((e, i) => e.idx.toString(36) + e.sChar + (secs[i] - minSec).toString(36)).join('.')
+    );
   }
 
   function decodeWordLogV2(rawStr) {
@@ -272,8 +297,26 @@
         return null;
       }
     }
-    if (!str.startsWith('v2|')) return null;
-    const body = str.slice(3);
+
+    let mode = '';
+    let baseVal = 0;
+    let body = '';
+    if (str.startsWith('v2|')) {
+      mode = 'v2';
+      body = str.slice(3);
+    } else if (str.startsWith('v3|') || str.startsWith('v3s|')) {
+      mode = str.startsWith('v3s|') ? 'v3s' : 'v3';
+      const prefixLen = mode === 'v3s' ? 4 : 3;
+      const rest = str.slice(prefixLen);
+      const sep = rest.indexOf('|');
+      if (sep <= 0) return null;
+      baseVal = parseInt(rest.slice(0, sep), 36);
+      if (!Number.isFinite(baseVal) || baseVal < 0) return null;
+      body = rest.slice(sep + 1);
+    } else {
+      return null;
+    }
+
     const out = {};
     if (!body) return out;
     for (const tok of body.split('.')) {
@@ -282,7 +325,9 @@
       const idx = parseInt(m[1], 36);
       const item = VOCAB_BANK[idx];
       if (!item) continue;
-      const ts = parseInt(m[3], 36);
+      const val = parseInt(m[3], 36);
+      if (!Number.isFinite(val) || val < 0) continue;
+      const ts = mode === 'v2' ? val : mode === 'v3' ? baseVal + val : (baseVal + val) * 1000;
       if (!Number.isFinite(ts) || ts <= 0) continue;
       const s = m[2] === 'M' ? 'mastered' : m[2] === 'W' ? 'weak' : 'none';
       out[item.word] = { s, ts };
@@ -1431,7 +1476,7 @@
           <button type="button" data-root-filter="multi" class="btn btn-sm ${state.rootFilter === 'multi' ? 'btn-primary' : 'btn-ghost'}">🔥 多词联动 (${multiMatched})</button>
           <button type="button" data-root-filter="single" class="btn btn-sm ${state.rootFilter === 'single' ? 'btn-primary' : 'btn-ghost'}">🌱 经典独根 (${singleMatched})</button>
           <button type="button" data-root-filter="etym" class="btn btn-sm ${state.rootFilter === 'etym' ? 'btn-primary' : 'btn-ghost'}">🧩 词源合成 (${etymMatched})</button>
-          <button type="button" data-root-filter="all" class="btn btn-sm ${state.rootFilter === 'all' ? 'btn-primary' : 'btn-ghost'}">📚 全部220词 (${allMatched})</button>
+          <button type="button" data-root-filter="all" class="btn btn-sm ${state.rootFilter === 'all' ? 'btn-primary' : 'btn-ghost'}">📚 全部${VOCAB_BANK.length}词 (${allMatched})</button>
         </div>
         <span class="text-xs text-muted">点击任意单词芯片直达完整记忆卡</span>
       </div>
