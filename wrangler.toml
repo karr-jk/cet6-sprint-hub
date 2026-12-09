@@ -1,7 +1,0 @@
-name = "cet6-sync-hub"
-compatibility_date = "2025-01-01"
-pages_build_output_dir = "public"
-
-[[kv_namespaces]]
-binding = "CET6_SYNC_KV"
-id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"

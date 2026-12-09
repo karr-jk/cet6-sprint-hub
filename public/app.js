@@ -1,21 +1,29 @@
-// CET-6 Sprint Hub — Core App & Cross-Device LWW Dual-Engine Sync
-(function (root) {
-  "use strict";
+(() => {
+  const { VOCAB_BANK, MY_VOCAB_STORIES, JUNE26_VOCAB_STORIES } = window.CET6_DATA || {};
+  if (!Array.isArray(VOCAB_BANK)) {
+    throw new Error('CET6_DATA failed to load');
+  }
 
-  const STORAGE_KEY = "cet6_sync_hub_state_v2";
-  const EXAM_TARGET_MS = Date.parse("2026-12-12T15:00:00+08:00");
-  const STATE_PRIORITY = { mastered: 3, weak: 2, none: 1 };
-  const NTFY_BASE = "https://ntfy.sh";
+  const STORAGE_KEY = 'cet6_sprint_hub_state_v3';
+  const OLD_STORAGE_KEY = 'cet6_sprint_state_v1';
+  const THEME_STORAGE_KEY = 'cet6_sprint_hub_theme_v3';
+  const NTFY_BASE = 'https://ntfy.sh';
+  const VALID_CATS = ['全部', '我的生词本', '26年6月真题', '逻辑与态度', '学术与社会', '熟词僻义', '写译升级'];
+  const STATUS_RANK = { mastered: 3, weak: 2, none: 1 };
 
-  // -------------------------------------------------------------------
-  // Pure-JS SHA-256 (works identically on http://LAN_IP, localhost, https)
-  // -------------------------------------------------------------------
-  function sha256HexSync(str) {
-    const bytes = typeof TextEncoder !== "undefined"
-      ? new TextEncoder().encode(str)
-      : Array.from(unescape(encodeURIComponent(str))).map((c) => c.charCodeAt(0));
-
-    const K = [
+  // Pure-JS SHA-256 so passphrase room hashing works identically across HTTPS, localhost, and plain HTTP LAN
+  function sha256Hex(ascii) {
+    const utf8 = unescape(encodeURIComponent(ascii));
+    const rightRotate = (value, amount) => (value >>> amount) | (value << (32 - amount));
+    const mathPow = Math.pow;
+    const maxWord = mathPow(2, 32);
+    const words = [];
+    const asciiBitLength = utf8.length * 8;
+    const hash = [
+      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+      0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+    ];
+    const k = [
       0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
       0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
       0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
@@ -25,211 +33,282 @@
       0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
       0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
     ];
-    const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
 
-    const bitLen = bytes.length * 8;
-    const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
-    const msg = new Uint8Array(paddedLen);
-    msg.set(bytes);
-    msg[bytes.length] = 0x80;
-    const view = new DataView(msg.buffer);
-    view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
-    view.setUint32(paddedLen - 4, bitLen >>> 0, false);
-
-    const w = new Uint32Array(64);
-    const rotr = (n, x) => (x >>> n) | (x << (32 - n));
-
-    for (let i = 0; i < paddedLen; i += 64) {
-      for (let t = 0; t < 16; t++) w[t] = view.getUint32(i + t * 4, false);
-      for (let t = 16; t < 64; t++) {
-        const s0 = rotr(7, w[t - 15]) ^ rotr(18, w[t - 15]) ^ (w[t - 15] >>> 3);
-        const s1 = rotr(17, w[t - 2]) ^ rotr(19, w[t - 2]) ^ (w[t - 2] >>> 10);
-        w[t] = (w[t - 16] + s0 + w[t - 7] + s1) >>> 0;
-      }
-      let [a, b, c, d, e, f, g, h] = H;
-      for (let t = 0; t < 64; t++) {
-        const S1 = rotr(6, e) ^ rotr(11, e) ^ rotr(25, e);
-        const ch = (e & f) ^ (~e & g);
-        const temp1 = (h + S1 + ch + K[t] + w[t]) >>> 0;
-        const S0 = rotr(2, a) ^ rotr(13, a) ^ rotr(22, a);
-        const maj = (a & b) ^ (a & c) ^ (b & c);
-        const temp2 = (S0 + maj) >>> 0;
-        h = g; g = f; f = e; e = (d + temp1) >>> 0;
-        d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
-      }
-      H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
-      H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+    for (let i = 0; i < utf8.length; i++) {
+      const code = utf8.charCodeAt(i);
+      words[i >> 2] = (words[i >> 2] || 0) | (code << (((3 - i) % 4) * 8));
     }
-    return H.map((x) => x.toString(16).padStart(8, "0")).join("");
+    words[utf8.length >> 2] = (words[utf8.length >> 2] || 0) | (0x80 << (((3 - (utf8.length % 4)) * 8)));
+    while ((words.length % 16) !== 14) words.push(0);
+    words.push(Math.floor(asciiBitLength / maxWord));
+    words.push(asciiBitLength | 0);
+
+    for (let j = 0; j < words.length; j += 16) {
+      const w = words.slice(j, j + 16);
+      const oldHash = hash.slice(0);
+      for (let i = 16; i < 64; i++) {
+        const s0 = rightRotate(w[i - 15], 7) ^ rightRotate(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+        const s1 = rightRotate(w[i - 2], 17) ^ rightRotate(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+      }
+      let [a, b, c, d, e, f, g, h] = hash;
+      for (let i = 0; i < 64; i++) {
+        const S1 = rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25);
+        const ch = (e & f) ^ (~e & g);
+        const temp1 = (h + S1 + ch + k[i] + w[i]) | 0;
+        const S0 = rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22);
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const temp2 = (S0 + maj) | 0;
+        h = g; g = f; f = e; e = (d + temp1) | 0;
+        d = c; c = b; b = a; a = (temp1 + temp2) | 0;
+      }
+      const next = [a, b, c, d, e, f, g, h];
+      for (let i = 0; i < 8; i++) hash[i] = (oldHash[i] + next[i]) | 0;
+    }
+
+    return hash.map(x => ('00000000' + (x >>> 0).toString(16)).slice(-8)).join('');
   }
 
   function deriveRoomId(passphrase) {
-    const clean = String(passphrase || "").trim();
-    if (!clean) return "";
-    return "cet6_" + sha256HexSync("cet6-sync-v2:" + clean).slice(0, 24);
+    const clean = String(passphrase || '').trim();
+    if (clean.length < 4) return '';
+    return 'cet6_' + sha256Hex('cet6-sprint-sync-v1:' + clean).slice(0, 40);
   }
 
-  // -------------------------------------------------------------------
-  // LWW Merge & Compact Codecs (for ntfy.sh + QR Snapshot)
-  // -------------------------------------------------------------------
-  function mergeWordLogs(base, incoming) {
+  const memStore = {};
+  function isPlainObject(val) {
+    return !!val && typeof val === 'object' && !Array.isArray(val);
+  }
+  function loadStore(key, fallback) {
+    try {
+      if (typeof localStorage === 'undefined' || !localStorage) return fallback;
+      const raw = localStorage.getItem(key);
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw);
+      return isPlainObject(parsed) ? parsed : fallback;
+    } catch {
+      return isPlainObject(memStore[key]) ? memStore[key] : fallback;
+    }
+  }
+  function saveStore(key, val) {
+    memStore[key] = val;
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage) {
+        localStorage.setItem(key, JSON.stringify(val));
+      }
+    } catch {}
+  }
+
+  const VALID_WORDS = new Set(VOCAB_BANK.map(w => w.word));
+
+  function sanitizeWordLog(raw) {
     const out = {};
-    let changed = false;
-    for (const key of Object.keys(base || {})) {
-      const e = base[key];
-      if (e && (e.s === "mastered" || e.s === "weak" || e.s === "none")) {
-        out[key] = { s: e.s, ts: Number(e.ts) || 0 };
-      }
+    if (!isPlainObject(raw)) return out;
+    for (const [w, entry] of Object.entries(raw)) {
+      if (!VALID_WORDS.has(w) || !isPlainObject(entry)) continue;
+      const s = entry.s === 'mastered' || entry.s === 'weak' || entry.s === 'none' ? entry.s : 'none';
+      const ts = Number(entry.ts);
+      if (!Number.isFinite(ts) || ts < 0) continue;
+      out[w] = { s, ts: Math.floor(ts) };
     }
-    for (const [k, raw] of Object.entries(incoming || {})) {
-      if (!raw || typeof raw !== "object") continue;
-      const s = raw.s === "mastered" || raw.s === "weak" || raw.s === "none" ? raw.s : "none";
-      const ts = Number(raw.ts) || 0;
-      const cur = out[k];
-      if (!cur || ts > cur.ts || (ts === cur.ts && (STATE_PRIORITY[s] || 0) > (STATE_PRIORITY[cur.s] || 0))) {
-        if (!cur || cur.s !== s || cur.ts !== ts) changed = true;
-        out[k] = { s, ts };
-      }
-    }
-    return { merged: out, changed };
+    return out;
   }
 
-  function mergeCustomWords(base, incoming) {
-    const map = new Map();
-    let changed = false;
-    for (const item of base || []) {
-      if (item && item.word) map.set(item.word.toLowerCase(), item);
+  function deriveStatusMaps(wordLog) {
+    const masteredVocab = {};
+    const weakVocab = {};
+    for (const [w, entry] of Object.entries(wordLog || {})) {
+      if (entry.s === 'mastered') masteredVocab[w] = true;
+      else if (entry.s === 'weak') weakVocab[w] = true;
     }
-    for (const item of incoming || []) {
-      if (!item || typeof item.word !== "string") continue;
-      const key = item.word.trim().toLowerCase();
-      if (!key) continue;
-      const prev = map.get(key);
-      if (!prev || (Number(item.ts) || 0) > (Number(prev.ts) || 0)) {
-        if (!prev) changed = true;
-        map.set(key, item);
+    return { masteredVocab, weakVocab };
+  }
+
+  const DEFAULT_STATE = {
+    vocabCategory: '我的生词本',
+    vocabMode: 'flashcard',
+    weakOnly: false,
+    searchQuery: '',
+    wordLog: {},
+    masteredVocab: {},
+    weakVocab: {},
+    cardIndex: 0,
+    showCardBack: false,
+    showStoryPanel: false,
+    hideStoryHints: false,
+    activeStoryIdx: 0,
+    syncPassphrase: '',
+    lastClockTs: 0
+  };
+
+  function normalizeState(raw) {
+    const baseRaw = isPlainObject(raw) ? raw : loadStore(OLD_STORAGE_KEY, DEFAULT_STATE);
+    const s = isPlainObject(baseRaw) ? Object.assign({}, DEFAULT_STATE, baseRaw) : Object.assign({}, DEFAULT_STATE);
+    if (!VALID_CATS.includes(s.vocabCategory)) s.vocabCategory = '我的生词本';
+    if (!['flashcard', 'quiz', 'list'].includes(s.vocabMode)) s.vocabMode = 'flashcard';
+    s.weakOnly = !!s.weakOnly;
+    s.searchQuery = typeof s.searchQuery === 'string' ? s.searchQuery : '';
+    s.wordLog = sanitizeWordLog(s.wordLog);
+
+    // Migrate legacy masteredVocab / weakVocab into wordLog if needed
+    if (isPlainObject(s.masteredVocab)) {
+      for (const [w, flag] of Object.entries(s.masteredVocab)) {
+        if (flag && VALID_WORDS.has(w) && !s.wordLog[w]) {
+          s.wordLog[w] = { s: 'mastered', ts: 1 };
+        }
       }
     }
-    return { merged: Array.from(map.values()).slice(0, 300), changed };
+    if (isPlainObject(s.weakVocab)) {
+      for (const [w, flag] of Object.entries(s.weakVocab)) {
+        if (flag && VALID_WORDS.has(w) && !s.wordLog[w]) {
+          s.wordLog[w] = { s: 'weak', ts: 1 };
+        }
+      }
+    }
+
+    const derived = deriveStatusMaps(s.wordLog);
+    s.masteredVocab = derived.masteredVocab;
+    s.weakVocab = derived.weakVocab;
+
+    const idx = Number(s.cardIndex);
+    s.cardIndex = Number.isInteger(idx) && idx >= 0 ? idx : 0;
+    s.showCardBack = !!s.showCardBack;
+    s.showStoryPanel = s.showStoryPanel === true;
+    s.hideStoryHints = !!s.hideStoryHints;
+    const stIdx = Number(s.activeStoryIdx);
+    s.activeStoryIdx = Number.isInteger(stIdx) && stIdx >= 0 ? stIdx : 0;
+    s.syncPassphrase = typeof s.syncPassphrase === 'string' ? s.syncPassphrase.trim() : '';
+    s.lastClockTs = Number.isFinite(Number(s.lastClockTs)) ? Math.max(0, Math.floor(Number(s.lastClockTs))) : 0;
+    return s;
   }
+
+  let state = normalizeState(loadStore(STORAGE_KEY, null));
+
+  function persist() {
+    saveStore(STORAGE_KEY, state);
+  }
+
+  function monotonicTs() {
+    const now = Date.now();
+    const next = now > state.lastClockTs ? now : state.lastClockTs + 1;
+    state.lastClockTs = next;
+    return next;
+  }
+
+  function mergeWordLogs(localLog, remoteLog) {
+    const merged = { ...sanitizeWordLog(localLog) };
+    const cleanRemote = sanitizeWordLog(remoteLog);
+    let localAhead = false;
+    let remoteChangedLocal = false;
+
+    for (const [w, rEntry] of Object.entries(cleanRemote)) {
+      const lEntry = merged[w];
+      if (!lEntry) {
+        merged[w] = rEntry;
+        remoteChangedLocal = true;
+      } else if (rEntry.ts > lEntry.ts || (rEntry.ts === lEntry.ts && STATUS_RANK[rEntry.s] > STATUS_RANK[lEntry.s])) {
+        merged[w] = rEntry;
+        if (lEntry.s !== rEntry.s || lEntry.ts !== rEntry.ts) remoteChangedLocal = true;
+      } else if (lEntry.ts > rEntry.ts || (lEntry.ts === rEntry.ts && STATUS_RANK[lEntry.s] > STATUS_RANK[rEntry.s])) {
+        localAhead = true;
+      }
+    }
+
+    for (const w of Object.keys(merged)) {
+      if (!cleanRemote[w]) localAhead = true;
+    }
+
+    return { merged, localAhead, remoteChangedLocal };
+  }
+
+  const VOCAB_INDEX_MAP = new Map(VOCAB_BANK.map((w, i) => [w.word, i]));
 
   function base64UrlEncodeBytes(bytes) {
-    let bin = "";
+    let bin = '';
     for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-    const b64 = typeof btoa === "function"
+    const b64 = typeof btoa === 'function'
       ? btoa(bin)
-      : Buffer.from(bytes).toString("base64");
-    return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      : Buffer.from(bytes).toString('base64');
+    return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
 
   function base64UrlDecodeBytes(str) {
-    let b64 = String(str || "").replace(/-/g, "+").replace(/_/g, "/");
-    while (b64.length % 4) b64 += "=";
-    if (typeof atob === "function") {
+    let b64 = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    if (typeof atob === 'function') {
       const bin = atob(b64);
       const out = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
       return out;
     }
-    return new Uint8Array(Buffer.from(b64, "base64"));
+    return new Uint8Array(Buffer.from(b64, 'base64'));
   }
 
-  function encodeCompactV2(wordLog, customWords, baseWords) {
-    const idxMap = new Map();
-    (baseWords || []).forEach((item, i) => idxMap.set(item.word, i));
+  function encodeWordLogV2(wordLog) {
     const entries = [];
-    const extraLog = {};
-    for (const [w, e] of Object.entries(wordLog || {})) {
-      if (!e || (e.s === "none" && !e.ts)) continue;
-      const sChar = e.s === "mastered" ? "m" : e.s === "weak" ? "w" : "n";
-      const tsSec = Math.max(0, Math.floor((Number(e.ts) || 0) / 1000));
-      if (idxMap.has(w)) {
-        entries.push(idxMap.get(w).toString(36) + sChar + tsSec.toString(36));
-      } else {
-        extraLog[w] = e;
-      }
+    for (const [w, entry] of Object.entries(wordLog || {})) {
+      if (!entry || !VOCAB_INDEX_MAP.has(w)) continue;
+      const ts = Math.floor(Number(entry.ts) || 0);
+      if (ts <= 0) continue;
+      const idx = VOCAB_INDEX_MAP.get(w);
+      const sChar = entry.s === 'mastered' ? 'M' : entry.s === 'weak' ? 'W' : 'N';
+      entries.push(idx.toString(36) + sChar + ts.toString(36));
     }
-    let payload = "v2|" + entries.join(".");
-    if (Object.keys(extraLog).length > 0 || (customWords && customWords.length > 0)) {
-      const jsonStr = JSON.stringify({ e: extraLog, c: customWords || [] });
-      const bytes = typeof TextEncoder !== "undefined"
-        ? new TextEncoder().encode(jsonStr)
-        : Buffer.from(jsonStr, "utf8");
-      payload += "|" + base64UrlEncodeBytes(bytes);
-    }
-    return payload;
+    return 'v2|' + entries.join('.');
   }
 
-  function decodeCompactV2(rawStr, baseWords) {
-    const str = String(rawStr || "").trim();
+  function decodeWordLogV2(rawStr) {
+    const str = String(rawStr || '').trim();
     if (!str) return null;
-    if (str.startsWith("{")) {
+    if (str.startsWith('{')) {
       try {
         const obj = JSON.parse(str);
-        return { wordLog: obj.wordLog || {}, customWords: obj.customWords || [] };
+        return isPlainObject(obj) && isPlainObject(obj.wordLog) ? sanitizeWordLog(obj.wordLog) : null;
       } catch {
         return null;
       }
     }
-    if (!str.startsWith("v2|")) return null;
-    const parts = str.split("|");
-    const entryPart = parts[1] || "";
-    const wordLog = {};
-    if (entryPart) {
-      for (const tok of entryPart.split(".")) {
-        const m = /^([0-9a-z]+)([mwn])([0-9a-z]+)$/.exec(tok);
-        if (!m) continue;
-        const idx = parseInt(m[1], 36);
-        const item = (baseWords || [])[idx];
-        if (!item) continue;
-        const s = m[2] === "m" ? "mastered" : m[2] === "w" ? "weak" : "none";
-        const ts = parseInt(m[3], 36) * 1000;
-        wordLog[item.word] = { s, ts };
-      }
+    if (!str.startsWith('v2|')) return null;
+    const body = str.slice(3);
+    const out = {};
+    if (!body) return out;
+    for (const tok of body.split('.')) {
+      const m = /^([0-9a-z]+)([MWN])([0-9a-z]+)$/.exec(tok);
+      if (!m) continue;
+      const idx = parseInt(m[1], 36);
+      const item = VOCAB_BANK[idx];
+      if (!item) continue;
+      const ts = parseInt(m[3], 36);
+      if (!Number.isFinite(ts) || ts <= 0) continue;
+      const s = m[2] === 'M' ? 'mastered' : m[2] === 'W' ? 'weak' : 'none';
+      out[item.word] = { s, ts };
     }
-    let customWords = [];
-    if (parts[2]) {
-      try {
-        const bytes = base64UrlDecodeBytes(parts[2]);
-        const jsonStr = typeof TextDecoder !== "undefined"
-          ? new TextDecoder().decode(bytes)
-          : Buffer.from(bytes).toString("utf8");
-        const extra = JSON.parse(jsonStr);
-        if (extra && extra.e) {
-          for (const [k, v] of Object.entries(extra.e)) wordLog[k] = v;
-        }
-        if (extra && Array.isArray(extra.c)) customWords = extra.c;
-      } catch {
-        // ignore corrupt extra block
-      }
-    }
-    return { wordLog, customWords };
+    return out;
   }
 
-  // Ultra-compact 2-bits-per-word QR snapshot (~82 chars for all 213 words!)
-  function encodeQrSnapshot(wordLog, baseWords) {
-    const list = baseWords || [];
-    const byteLen = Math.ceil(list.length / 4);
+  function encodeUrlSnapshot(wordLog) {
+    const byteLen = Math.ceil(VOCAB_BANK.length / 4);
     const bytes = new Uint8Array(byteLen);
     let maxTs = 0;
     let hasAny = false;
-    for (let i = 0; i < list.length; i++) {
-      const entry = wordLog && wordLog[list[i].word];
-      if (!entry || entry.s === "none") continue;
-      const code = entry.s === "weak" ? 1 : entry.s === "mastered" ? 2 : 0;
+    for (let i = 0; i < VOCAB_BANK.length; i++) {
+      const entry = wordLog && wordLog[VOCAB_BANK[i].word];
+      if (!entry || entry.s === 'none') continue;
+      const code = entry.s === 'weak' ? 1 : entry.s === 'mastered' ? 2 : 0;
       if (code > 0) {
         hasAny = true;
         bytes[i >>> 2] |= code << ((i & 3) * 2);
       }
-      if ((Number(entry.ts) || 0) > maxTs) maxTs = Number(entry.ts) || 0;
+      const ts = Number(entry.ts) || 0;
+      if (ts > maxTs) maxTs = ts;
     }
-    if (!hasAny) return "";
+    if (!hasAny) return '';
     const tsSec = Math.max(1, Math.floor((maxTs || Date.now()) / 1000));
-    return tsSec.toString(36) + "." + base64UrlEncodeBytes(bytes);
+    return tsSec.toString(36) + '.' + base64UrlEncodeBytes(bytes);
   }
 
-  function decodeQrSnapshot(snap, baseWords) {
-    const parts = String(snap || "").split(".");
+  function decodeUrlSnapshot(snap) {
+    const parts = String(snap || '').split('.');
     if (parts.length !== 2) return null;
     const tsSec = parseInt(parts[0], 36);
     if (!Number.isFinite(tsSec) || tsSec <= 0) return null;
@@ -240,1261 +319,1345 @@
     } catch {
       return null;
     }
-    const wordLog = {};
-    const list = baseWords || [];
-    for (let i = 0; i < list.length; i++) {
+    const out = {};
+    for (let i = 0; i < VOCAB_BANK.length; i++) {
       const byteIdx = i >>> 2;
       if (byteIdx >= bytes.length) break;
       const code = (bytes[byteIdx] >>> ((i & 3) * 2)) & 3;
-      if (code === 1) wordLog[list[i].word] = { s: "weak", ts };
-      else if (code === 2) wordLog[list[i].word] = { s: "mastered", ts };
+      if (code === 1) out[VOCAB_BANK[i].word] = { s: 'weak', ts };
+      else if (code === 2) out[VOCAB_BANK[i].word] = { s: 'mastered', ts };
     }
-    return wordLog;
+    return out;
   }
 
-  const CODEC = {
-    sha256HexSync,
-    deriveRoomId,
-    mergeWordLogs,
-    mergeCustomWords,
-    encodeCompactV2,
-    decodeCompactV2,
-    encodeQrSnapshot,
-    decodeQrSnapshot
-  };
-
-  if (typeof module !== "undefined" && module.exports) {
-    module.exports = CODEC;
-  }
-  root.CET6_SYNC_CODEC = CODEC;
-
-  if (typeof document === "undefined") return;
-
-  // -------------------------------------------------------------------
-  // Browser App State
-  // -------------------------------------------------------------------
-  const BASE_DATA = root.CET6_DATA || { VOCAB_DATA: [], MY_VOCAB_STORIES: [], JUNE26_VOCAB_STORIES: [] };
-
-  let state = {
-    roomPassphrase: "",
-    wordLog: {},
-    customWords: [],
-    theme: "dark",
-    updatedAt: 0
-  };
-
-  let ui = {
-    mode: "flashcard",
-    catFilter: "all",
-    statusFilter: "all",
-    search: "",
-    weakFirst: false,
-    shuffledOrder: null,
-    cardIndex: 0,
-    flipped: false,
-    expandAll: false,
-    storySeries: "my",
-    storyIndex: 0,
-    quiz: null,
-    deviceId: Math.random().toString(36).slice(2, 10)
-  };
-
+  // Real-time cloud sync runtime
   const syncRuntime = {
-    roomId: "",
-    engineA: null, // null=unprobed, true=available, false=unavailable
-    engineATimer: null,
-    engineAPushTimer: null,
+    mode: 'idle', // idle | connecting | live | offline | unconfigured
+    transport: 'none', // none | api | ntfy-sse | ntfy-poll
+    apiAvailable: null, // null | true | false
+    serverVersion: 0,
+    lastSyncedAt: 0,
+    dirty: false,
+    inFlight: false,
+    pollTimer: null,
+    pushTimer: null,
     sse: null,
-    ntfyPollTimer: null,
-    ntfyPushTimer: null,
-    lastNtfyPollAt: 0,
-    lastPushedSignature: "",
-    connectedVia: "local"
+    lastPushedPayload: '',
+    lastNtfyPullAt: 0,
+    errorHint: ''
   };
 
-  // DOM helpers
-  const $ = (id) => document.getElementById(id);
-
-  function escapeHtml(str) {
-    return String(str || "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+  function isFileProtocol() {
+    return typeof location !== 'undefined' && location.protocol === 'file:';
   }
 
-  let toastTimer = null;
-  function showToast(msg) {
-    const el = $("toast");
-    if (!el) return;
-    el.textContent = msg;
-    el.classList.remove("hidden");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add("hidden"), 2400);
+  function maskPassphrase(code) {
+    if (!code) return '';
+    if (code.length <= 4) return code[0] + '***';
+    return code.slice(0, 3) + '***' + code.slice(-2);
   }
 
-  function loadLocalState() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === "object") {
-          state.roomPassphrase = typeof parsed.roomPassphrase === "string" ? parsed.roomPassphrase : "";
-          state.wordLog = parsed.wordLog && typeof parsed.wordLog === "object" ? parsed.wordLog : {};
-          state.customWords = Array.isArray(parsed.customWords) ? parsed.customWords : [];
-          state.theme = parsed.theme === "light" ? "light" : "dark";
-          state.updatedAt = Number(parsed.updatedAt) || 0;
-        }
-      }
-    } catch {
-      // ignore storage failure
-    }
-  }
+  function renderSyncStatus() {
+    const dot = document.getElementById('sync-dot');
+    const summary = document.getElementById('sync-summary-text');
+    const copyBtn = document.getElementById('copy-sync-link-btn');
+    const nowBtn = document.getElementById('sync-now-btn');
+    const toggleBtn = document.getElementById('toggle-sync-drawer-btn');
+    const discBtn = document.getElementById('disconnect-sync-btn');
+    const feedback = document.getElementById('sync-feedback');
+    if (!dot || !summary) return;
 
-  function saveLocalState() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // ignore quota
-    }
-  }
+    const connected = !!deriveRoomId(state.syncPassphrase);
+    if (copyBtn) copyBtn.classList.toggle('hidden', !connected || isFileProtocol());
+    if (nowBtn) nowBtn.classList.toggle('hidden', !connected);
+    if (discBtn) discBtn.classList.toggle('hidden', !connected);
+    if (toggleBtn) toggleBtn.textContent = connected ? '⚙️ 同步设置' : '☁️ 开启双端同步';
 
-  function getAllWords() {
-    const combined = [...BASE_DATA.VOCAB_DATA];
-    const seen = new Set(combined.map((x) => x.word.toLowerCase()));
-    for (const cw of state.customWords || []) {
-      if (cw && cw.word && !seen.has(cw.word.toLowerCase())) {
-        seen.add(cw.word.toLowerCase());
-        combined.push(cw);
-      }
-    }
-    return combined;
-  }
+    dot.className = 'sync-dot ' + (
+      syncRuntime.mode === 'live' ? 'sync-dot-live' :
+      syncRuntime.mode === 'connecting' || syncRuntime.mode === 'offline' ? 'sync-dot-warn' :
+      syncRuntime.mode === 'unconfigured' ? 'sync-dot-err' :
+      'sync-dot-idle'
+    );
 
-  function getWordStatus(word) {
-    const e = state.wordLog[word];
-    return e && (e.s === "mastered" || e.s === "weak") ? e.s : "none";
-  }
-
-  function setWordStatus(word, status) {
-    const now = Date.now();
-    const prev = state.wordLog[word];
-    const nextTs = prev && prev.ts >= now ? prev.ts + 1 : now;
-    state.wordLog[word] = { s: status, ts: nextTs };
-    state.updatedAt = nextTs;
-    saveLocalState();
-    scheduleSyncPush();
-    renderStatsAndCategories();
-  }
-
-  // -------------------------------------------------------------------
-  // Countdown & Summary
-  // -------------------------------------------------------------------
-  function updateCountdown() {
-    const el = $("countdownText");
-    if (!el) return;
-    const diff = EXAM_TARGET_MS - Date.now();
-    if (diff <= 0) {
-      el.textContent = "考试进行中 / 已开考 · 加油冲刺！";
+    if (!connected) {
+      summary.textContent = isFileProtocol()
+        ? '当前为本地文件打开（未连接云服务，仅本地保存；部署后可开启双端同步）'
+        : '未开启双端同步（当前仅本地保存）';
       return;
     }
-    const days = Math.floor(diff / 86400000);
-    const hrs = Math.floor((diff % 86400000) / 3600000);
-    const mins = Math.floor((diff % 3600000) / 60000);
-    el.textContent = `距 12/12 15:00 · ${days}天 ${hrs}时 ${mins}分`;
-  }
 
-  function renderStatsAndCategories() {
-    const all = getAllWords();
-    let mastered = 0;
-    let weak = 0;
-    const catCounts = {
-      "我的生词本": 0,
-      "26年6月真题": 0,
-      "逻辑与态度": 0,
-      "学术与社会": 0,
-      "熟词僻义": 0,
-      "写译升级": 0
-    };
-    for (const item of all) {
-      const s = getWordStatus(item.word);
-      if (s === "mastered") mastered++;
-      else if (s === "weak") weak++;
-      if (catCounts[item.cat] !== undefined) catCounts[item.cat]++;
-      else catCounts[item.cat] = 1;
-    }
-    $("progressSummary").textContent = `总词数 ${all.length} · 已掌握 ${mastered} · 生疏 ${weak}`;
-
-    const sel = $("catFilter");
-    const prevVal = sel.value || ui.catFilter;
-    const cats = [
-      ["all", `全部词库 (${all.length})`],
-      ["我的生词本", `我的生词本 (${catCounts["我的生词本"]})`],
-      ["26年6月真题", `26年6月真题 (${catCounts["26年6月真题"]})`],
-      ["逻辑与态度", `逻辑与态度 (${catCounts["逻辑与态度"]})`],
-      ["学术与社会", `学术与社会 (${catCounts["学术与社会"]})`],
-      ["熟词僻义", `熟词僻义 (${catCounts["熟词僻义"]})`],
-      ["写译升级", `写译升级 (${catCounts["写译升级"]})`]
-    ];
-    sel.innerHTML = cats.map(([val, label]) => `<option value="${escapeHtml(val)}">${escapeHtml(label)}</option>`).join("");
-    sel.value = cats.some(([v]) => v === prevVal) ? prevVal : "all";
-  }
-
-  // -------------------------------------------------------------------
-  // Filtered Deck
-  // -------------------------------------------------------------------
-  function getFilteredWords() {
-    const all = getAllWords();
-    const q = ui.search.trim().toLowerCase();
-    let list = all.filter((item) => {
-      if (ui.catFilter !== "all" && item.cat !== ui.catFilter) return false;
-      const st = getWordStatus(item.word);
-      if (ui.statusFilter === "mastered" && st !== "mastered") return false;
-      if (ui.statusFilter === "weak" && st !== "weak") return false;
-      if (ui.statusFilter === "none" && st !== "none") return false;
-      if (ui.statusFilter === "unmastered" && st === "mastered") return false;
-      if (q) {
-        const hay = `${item.word} ${item.mean} ${item.tip} ${item.root} ${item.syn}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+    const mask = maskPassphrase(state.syncPassphrase);
+    if (syncRuntime.mode === 'live') {
+      const t = syncRuntime.lastSyncedAt ? new Date(syncRuntime.lastSyncedAt).toTimeString().slice(0, 8) : '刚刚';
+      const channelLabel = syncRuntime.transport === 'api'
+        ? '云端接口'
+        : (syncRuntime.transport === 'ntfy-sse' ? 'SSE 实时通道' : '轮询通道');
+      summary.textContent = `双端实时同步已开启（${channelLabel}）· 口令 ${mask} · 最近同步 ${t}`;
+      if (feedback && (
+        feedback.textContent.includes('正在与云端合并进度') ||
+        feedback.textContent.includes('连上实时同步后') ||
+        feedback.textContent.includes('连上云同步后')
+      )) {
+        feedback.textContent = `✓ 实时双端同步已开启（${channelLabel}），电脑与手机任一端标记后约 1 秒内自动同步；点击「📱 复制手机同步链接」可附带当前全部进度快照一键接入手机。`;
       }
-      return true;
-    });
-
-    if (ui.shuffledOrder && ui.shuffledOrder.length) {
-      const rank = new Map(ui.shuffledOrder.map((w, i) => [w, i]));
-      list.sort((a, b) => (rank.get(a.word) ?? 9999) - (rank.get(b.word) ?? 9999));
+    } else if (syncRuntime.mode === 'connecting') {
+      summary.textContent = `正在同步口令 ${mask}…`;
+    } else if (syncRuntime.mode === 'offline') {
+      summary.textContent = `暂离线（口令 ${mask}）· 进度已安全暂存，联网自动恢复同步`;
+    } else if (syncRuntime.mode === 'unconfigured') {
+      summary.textContent = `未检测到云存储配置（${syncRuntime.errorHint || '请先绑定 KV / Redis'}）`;
+      if (feedback && syncRuntime.errorHint) {
+        feedback.textContent = '⚠️ ' + syncRuntime.errorHint;
+      }
     }
+  }
 
-    if (ui.weakFirst) {
-      const weight = (w) => {
-        const s = getWordStatus(w);
-        return s === "weak" ? 0 : s === "none" ? 1 : 2;
+  function closeNtfySse() {
+    if (syncRuntime.sse) {
+      try { syncRuntime.sse.close(); } catch {}
+      syncRuntime.sse = null;
+    }
+  }
+
+  function openNtfySse(room) {
+    if (typeof EventSource === 'undefined') return;
+    closeNtfySse();
+    try {
+      const es = new EventSource(`${NTFY_BASE}/${encodeURIComponent(room)}/sse`);
+      syncRuntime.sse = es;
+      es.onopen = () => {
+        if (syncRuntime.sse !== es) return;
+        syncRuntime.transport = 'ntfy-sse';
+        syncRuntime.mode = 'live';
+        syncRuntime.lastSyncedAt = Date.now();
+        syncRuntime.errorHint = '';
+        renderSyncStatus();
       };
-      list = [...list].sort((a, b) => weight(a.word) - weight(b.word));
-    }
-    return list;
-  }
-
-  // -------------------------------------------------------------------
-  // Speech Synthesis
-  // -------------------------------------------------------------------
-  function speakText(text) {
-    if (!text) return;
-    if (typeof window.speechSynthesis === "undefined") {
-      showToast("当前浏览器不支持语音朗读");
-      return;
-    }
-    try {
-      window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = "en-US";
-      u.rate = 0.94;
-      window.speechSynthesis.speak(u);
-    } catch {
-      showToast("语音朗读初始化失败");
-    }
-  }
-
-  // -------------------------------------------------------------------
-  // Render Flashcard
-  // -------------------------------------------------------------------
-  function renderFlashcard() {
-    const list = getFilteredWords();
-    if (list.length === 0) {
-      $("deckCounter").textContent = "0 / 0";
-      $("cardProgressFill").style.width = "0%";
-      $("fcWord").textContent = "当前筛选无匹配单词";
-      $("fcIpa").textContent = "请切换筛选条件或清空搜索";
-      $("fcPos").textContent = "—";
-      $("fcCat").textContent = "—";
-      $("fcStateBadge").textContent = "—";
-      $("fcStateBadge").className = "state-badge";
-      $("fcFrontPrompt").classList.add("hidden");
-      $("fcDetails").classList.add("hidden");
-      return;
-    }
-    if (ui.cardIndex >= list.length) ui.cardIndex = 0;
-    if (ui.cardIndex < 0) ui.cardIndex = list.length - 1;
-    const item = list[ui.cardIndex];
-    const st = getWordStatus(item.word);
-
-    $("deckCounter").textContent = `${ui.cardIndex + 1} / ${list.length}`;
-    $("cardProgressFill").style.width = `${Math.round(((ui.cardIndex + 1) / list.length) * 100)}%`;
-
-    $("fcWord").textContent = item.word;
-    $("fcIpa").textContent = item.ipa;
-    $("fcPos").textContent = item.pos;
-    $("fcCat").textContent = item.cat;
-
-    const badge = $("fcStateBadge");
-    badge.className = "state-badge" + (st === "mastered" ? " is-mastered" : st === "weak" ? " is-weak" : "");
-    badge.textContent = st === "mastered" ? "✓ 已掌握" : st === "weak" ? "⚠ 生疏" : "未标记";
-
-    if (ui.flipped) {
-      $("fcFrontPrompt").classList.add("hidden");
-      $("fcDetails").classList.remove("hidden");
-      $("fcMean").textContent = item.mean;
-      $("fcTip").textContent = "考点提示：" + item.tip;
-      $("fcHook").textContent = item.hook;
-      $("fcScene").textContent = item.scene;
-      $("fcRoot").textContent = item.root;
-      $("fcSyn").textContent = item.syn;
-      $("fcConfuse").textContent = item.confuse;
-      $("fcEx").textContent = item.ex;
-      $("fcCn").textContent = item.cn;
-    } else {
-      $("fcFrontPrompt").classList.remove("hidden");
-      $("fcDetails").classList.add("hidden");
-    }
-  }
-
-  // -------------------------------------------------------------------
-  // Render Word List
-  // -------------------------------------------------------------------
-  function renderWordList() {
-    const list = getFilteredWords();
-    $("listCountText").textContent = `共匹配 ${list.length} 词`;
-    const box = $("wordListContainer");
-    if (list.length === 0) {
-      box.innerHTML = `<div class="word-row"><p class="muted-text">没有匹配的词汇，请调整筛选条件。</p></div>`;
-      return;
-    }
-    box.innerHTML = list.map((item) => {
-      const st = getWordStatus(item.word);
-      const stBadge = st === "mastered"
-        ? `<span class="state-badge is-mastered">✓ 已掌握</span>`
-        : st === "weak"
-          ? `<span class="state-badge is-weak">⚠ 生疏</span>`
-          : `<span class="state-badge">未标记</span>`;
-      return `
-        <article class="word-row" data-word="${escapeHtml(item.word)}">
-          <div class="word-row-top">
-            <div class="word-row-main" data-action="toggle-extra">
-              <div class="word-row-title">
-                <strong>${escapeHtml(item.word)}</strong>
-                <span class="muted-text">${escapeHtml(item.ipa)}</span>
-                <span class="pos-badge">${escapeHtml(item.pos)}</span>
-                <span class="cat-badge">${escapeHtml(item.cat)}</span>
-                ${stBadge}
-              </div>
-              <p class="word-row-mean">${escapeHtml(item.mean)}</p>
-            </div>
-            <div class="word-row-actions">
-              <button type="button" class="btn-mini" data-action="speak" title="朗读">🔊</button>
-              <button type="button" class="btn-mini btn-weak" data-action="weak">生疏</button>
-              <button type="button" class="btn-mini btn-mastered" data-action="mastered">掌握</button>
-            </div>
-          </div>
-          <div class="word-row-extra ${ui.expandAll ? "" : "hidden"}">
-            <div><strong>考点：</strong>${escapeHtml(item.tip)}</div>
-            <div><strong>助记：</strong>${escapeHtml(item.hook)} · ${escapeHtml(item.scene)}</div>
-            <div><strong>词根：</strong>${escapeHtml(item.root)}</div>
-            <div><strong>近义 / 易混：</strong>${escapeHtml(item.syn)} ｜ ${escapeHtml(item.confuse)}</div>
-            <div><strong>例句：</strong>${escapeHtml(item.ex)}<br/><span class="muted-text">${escapeHtml(item.cn)}</span></div>
-          </div>
-        </article>
-      `;
-    }).join("");
-  }
-
-  // -------------------------------------------------------------------
-  // Quiz Mode (POS-aware distractor matching)
-  // -------------------------------------------------------------------
-  function primaryPos(posStr) {
-    const m = /\b(n|v|adj|adv|conj|prep)\./.exec(String(posStr || ""));
-    return m ? m[1] + "." : String(posStr || "").trim();
-  }
-
-  function shuffleArr(arr) {
-    const a = [...arr];
-    for (let i = a.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [a[i], a[j]] = [a[j], a[i]];
-    }
-    return a;
-  }
-
-  function startQuiz() {
-    const scope = $("quizScopeSelect").value;
-    const dir = $("quizDirSelect").value;
-    const count = Number($("quizLenSelect").value) || 10;
-    const all = getAllWords();
-
-    let pool = scope === "all" ? all : getFilteredWords();
-    if (scope === "weak") {
-      pool = all.filter((w) => getWordStatus(w.word) !== "mastered");
-      if (pool.length < 4) pool = all;
-    }
-    if (pool.length < 4) pool = all;
-
-    const chosen = shuffleArr(pool).slice(0, Math.min(count, pool.length));
-    const questions = chosen.map((target) => {
-      const targetPos = primaryPos(target.pos);
-      const samePosPool = all.filter((x) => x.word !== target.word && primaryPos(x.pos) === targetPos);
-      const otherPool = all.filter((x) => x.word !== target.word && primaryPos(x.pos) !== targetPos);
-      const distractors = [...shuffleArr(samePosPool), ...shuffleArr(otherPool)].slice(0, 3);
-      const qDir = dir === "mixed" ? (Math.random() < 0.5 ? "en2cn" : "cn2en") : dir;
-      const options = shuffleArr([target, ...distractors]);
-      return { target, options, qDir, answered: null };
-    });
-
-    ui.quiz = { questions, index: 0, correct: 0 };
-    renderQuiz();
-  }
-
-  function renderQuiz() {
-    const qz = ui.quiz;
-    const area = $("quizQuestionArea");
-    if (!qz) {
-      $("quizIndexText").textContent = "准备就绪";
-      $("quizScoreText").textContent = "得分 0 / 0";
-      return;
-    }
-
-    if (qz.index >= qz.questions.length) {
-      const pct = Math.round((qz.correct / qz.questions.length) * 100);
-      $("quizIndexText").textContent = `已完成 ${qz.questions.length} 题`;
-      $("quizScoreText").textContent = `得分 ${qz.correct} / ${qz.questions.length} (${pct}%)`;
-      area.innerHTML = `
-        <div class="quiz-stem">测验完成 · 正确率 ${pct}%</div>
-        <p class="muted-text">错题已自动标记为「生疏」并同步；建议切换到闪卡的「仅生疏」筛选再过一遍！</p>
-        <div style="margin-top:12px;">
-          <button id="quizRetryBtn" type="button" class="btn btn-primary">再来一轮</button>
-        </div>
-      `;
-      $("quizRetryBtn").onclick = startQuiz;
-      return;
-    }
-
-    const q = qz.questions[qz.index];
-    $("quizIndexText").textContent = `第 ${qz.index + 1} / ${qz.questions.length} 题`;
-    $("quizScoreText").textContent = `得分 ${qz.correct} / ${qz.questions.length}`;
-
-    const stemText = q.qDir === "en2cn" ? q.target.word : q.target.mean;
-    const subText = q.qDir === "en2cn"
-      ? `${q.target.ipa} · ${q.target.pos} · ${q.target.cat}`
-      : `选出对应英文单词 (${q.target.pos})`;
-
-    area.innerHTML = `
-      <div class="quiz-stem">${escapeHtml(stemText)}</div>
-      <div class="muted-text">${escapeHtml(subText)}</div>
-      <div class="quiz-options">
-        ${q.options.map((opt, idx) => {
-          let cls = "quiz-opt-btn";
-          if (q.answered !== null) {
-            if (opt.word === q.target.word) cls += " opt-correct";
-            else if (idx === q.answered) cls += " opt-wrong";
+      es.onmessage = (msgEvent) => {
+        if (syncRuntime.sse !== es) return;
+        try {
+          const evt = JSON.parse(msgEvent.data);
+          if (evt && evt.event === 'message' && evt.message) {
+            const decoded = decodeWordLogV2(evt.message);
+            if (decoded) {
+              const res = mergeWordLogs(state.wordLog, decoded);
+              if (res.remoteChangedLocal) {
+                applyMergedWordLog(res.merged, true);
+              }
+              syncRuntime.lastSyncedAt = Date.now();
+              syncRuntime.mode = 'live';
+              renderSyncStatus();
+            }
           }
-          const label = q.qDir === "en2cn" ? opt.mean : `${opt.word} ${opt.ipa}`;
-          return `<button type="button" class="${cls}" data-qopt="${idx}" ${q.answered !== null ? "disabled" : ""}>${escapeHtml(label)}</button>`;
-        }).join("")}
-      </div>
-      ${q.answered !== null ? `
-        <div class="quiz-feedback">
-          <div><strong>${q.options[q.answered].word === q.target.word ? "✓ 回答正确！" : "✕ 已自动标记为生疏"}</strong> · ${escapeHtml(q.target.word)} ${escapeHtml(q.target.mean)}</div>
-          <div class="muted-text" style="margin-top:4px;">考点：${escapeHtml(q.target.tip)} ｜ 易混：${escapeHtml(q.target.confuse)}</div>
-          <div style="margin-top:10px;">
-            <button id="quizNextBtn" type="button" class="btn btn-primary">${qz.index + 1 >= qz.questions.length ? "查看结果" : "下一题 →"}</button>
-          </div>
-        </div>
-      ` : ""}
-    `;
-
-    area.querySelectorAll("[data-qopt]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        if (q.answered !== null) return;
-        const idx = Number(btn.getAttribute("data-qopt"));
-        q.answered = idx;
-        const isCorrect = q.options[idx].word === q.target.word;
-        if (isCorrect) {
-          qz.correct++;
-          if ($("quizAutoMaster").checked) {
-            setWordStatus(q.target.word, "mastered");
-          }
-        } else {
-          setWordStatus(q.target.word, "weak");
+        } catch {
+          // ignore keepalive lines
         }
-        renderQuiz();
-      });
-    });
-
-    const nextBtn = $("quizNextBtn");
-    if (nextBtn) {
-      nextBtn.addEventListener("click", () => {
-        qz.index++;
-        renderQuiz();
-      });
-    }
-  }
-
-  // -------------------------------------------------------------------
-  // Story Theater
-  // -------------------------------------------------------------------
-  function renderStoryTheater() {
-    const stories = ui.storySeries === "my" ? BASE_DATA.MY_VOCAB_STORIES : BASE_DATA.JUNE26_VOCAB_STORIES;
-    $("seriesMyBtn").classList.toggle("active", ui.storySeries === "my");
-    $("seriesJuneBtn").classList.toggle("active", ui.storySeries === "june26");
-
-    if (!stories || stories.length === 0) return;
-    if (ui.storyIndex >= stories.length) ui.storyIndex = 0;
-
-    $("storyChapterStrip").innerHTML = stories.map((st, idx) =>
-      `<button type="button" class="chap-btn ${idx === ui.storyIndex ? "active" : ""}" data-chap="${idx}">${idx + 1}. ${escapeHtml(st.theme)}</button>`
-    ).join("");
-
-    $("storyChapterStrip").querySelectorAll("[data-chap]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        ui.storyIndex = Number(btn.getAttribute("data-chap"));
-        $("storyInspector").classList.add("hidden");
-        renderStoryTheater();
-      });
-    });
-
-    const st = stories[ui.storyIndex];
-    $("storyTitle").textContent = st.title;
-    $("storyTheme").textContent = st.theme;
-
-    const masteredCount = st.words.filter((w) => getWordStatus(w) === "mastered").length;
-    $("storyStat").textContent = `${masteredCount}/${st.words.length} 已掌握`;
-
-    const rendered = escapeHtml(st.text).replace(/\{\{([a-zA-Z-]+)\}\}/g, (_, word) => {
-      const status = getWordStatus(word);
-      const cls = status === "mastered" ? "chip-mastered" : status === "weak" ? "chip-weak" : "";
-      return `<button type="button" class="story-word-chip ${cls}" data-story-word="${escapeHtml(word)}">${escapeHtml(word)}</button>`;
-    });
-    $("storyBody").innerHTML = rendered;
-
-    $("storyBody").querySelectorAll("[data-story-word]").forEach((chip) => {
-      chip.addEventListener("click", () => openStoryInspector(chip.getAttribute("data-story-word")));
-    });
-  }
-
-  function openStoryInspector(word) {
-    const item = getAllWords().find((x) => x.word.toLowerCase() === String(word).toLowerCase());
-    if (!item) return;
-    const insp = $("storyInspector");
-    insp.classList.remove("hidden");
-    $("inspWord").textContent = item.word;
-    $("inspIpa").textContent = item.ipa;
-    $("inspPos").textContent = item.pos;
-    $("inspMean").textContent = item.mean;
-    $("inspTip").textContent = "考点：" + item.tip;
-    $("inspHook").textContent = "助记：" + item.hook + " · " + item.scene;
-    $("inspEx").textContent = item.ex;
-    $("inspCn").textContent = item.cn;
-
-    $("inspSpeakBtn").onclick = () => speakText(item.word);
-    $("inspWeakBtn").onclick = () => {
-      setWordStatus(item.word, "weak");
-      renderStoryTheater();
-      showToast(`已标记 ${item.word} 为生疏`);
-    };
-    $("inspMasterBtn").onclick = () => {
-      setWordStatus(item.word, "mastered");
-      renderStoryTheater();
-      showToast(`已标记 ${item.word} 为掌握`);
-    };
-  }
-
-  // -------------------------------------------------------------------
-  // View Switch & Active Refresh
-  // -------------------------------------------------------------------
-  function renderActiveView() {
-    document.querySelectorAll(".tab-btn").forEach((btn) => {
-      const m = btn.getAttribute("data-mode");
-      const active = m === ui.mode;
-      btn.classList.toggle("active", active);
-      btn.setAttribute("aria-selected", active ? "true" : "false");
-    });
-    document.querySelectorAll(".view-panel").forEach((panel) => {
-      panel.classList.toggle("active", panel.id === `view-${ui.mode}`);
-    });
-
-    $("filterBar").classList.toggle("hidden", ui.mode === "story");
-
-    if (ui.mode === "flashcard") renderFlashcard();
-    else if (ui.mode === "list") renderWordList();
-    else if (ui.mode === "quiz") renderQuiz();
-    else if (ui.mode === "story") renderStoryTheater();
-  }
-
-  // -------------------------------------------------------------------
-  // Dual-Engine LWW Sync Engine (Engine A: /api/sync + Engine B: ntfy.sh)
-  // -------------------------------------------------------------------
-  function applyRemoteState(incomingLog, incomingCustom) {
-    const r1 = mergeWordLogs(state.wordLog, incomingLog || {});
-    const r2 = mergeCustomWords(state.customWords, incomingCustom || []);
-    if (r1.changed || r2.changed) {
-      state.wordLog = r1.merged;
-      state.customWords = r2.merged;
-      state.updatedAt = Date.now();
-      saveLocalState();
-      renderStatsAndCategories();
-      renderActiveView();
-      updateSyncUi();
-      return true;
-    }
-    return false;
-  }
-
-  function currentPayloadSignature() {
-    return encodeCompactV2(state.wordLog, state.customWords, BASE_DATA.VOCAB_DATA);
-  }
-
-  function updateSyncUi() {
-    const dot = $("syncDot");
-    const btnLabel = $("syncBtnLabel");
-    const banner = $("syncBanner");
-    const bannerText = $("syncBannerText");
-    const modalStatus = $("modalSyncEngineStatus");
-    const modalHint = $("modalRoomIdHint");
-    const qrSec = $("qrSection");
-
-    if (!syncRuntime.roomId) {
-      dot.className = "status-dot dot-local";
-      btnLabel.textContent = "📱 手机扫码同步";
-      banner.classList.add("hidden");
-      modalStatus.textContent = "未连接房间（仅本机存储）";
-      modalHint.textContent = "";
-      qrSec.classList.add("hidden");
-      return;
-    }
-
-    const modeDesc = syncRuntime.engineA === true
-      ? "实时双端互联（同域 /api/sync + ntfy 备用）"
-      : syncRuntime.connectedVia === "sse"
-        ? "实时双端互联（ntfy.sh SSE 直连）"
-        : "双端互联已就绪（ntfy.sh 轮询通道）";
-
-    dot.className = syncRuntime.connectedVia === "sse" || syncRuntime.engineA === true
-      ? "status-dot dot-live"
-      : "status-dot dot-connecting";
-    btnLabel.textContent = "已互联 · 扫码";
-    banner.classList.remove("hidden");
-    bannerText.textContent = `🔗 同步房间 [${state.roomPassphrase}] · ${modeDesc}`;
-    modalStatus.textContent = modeDesc;
-    modalHint.textContent = `房间 ID: ${syncRuntime.roomId}`;
-    qrSec.classList.remove("hidden");
-    renderQrCanvas();
-  }
-
-  function buildShareUrl() {
-    const base = window.location.href.split("#")[0];
-    const snap = encodeQrSnapshot(state.wordLog, BASE_DATA.VOCAB_DATA);
-    let hash = `#sync=${encodeURIComponent(state.roomPassphrase)}`;
-    if (snap) hash += `&d=${encodeURIComponent(snap)}`;
-    return base + hash;
-  }
-
-  function renderQrCanvas() {
-    const canvas = $("qrCanvas");
-    if (!canvas || !root.CET6_QR || !state.roomPassphrase) return;
-    try {
-      root.CET6_QR.renderQRToCanvas(canvas, buildShareUrl(), { size: 220, margin: 4 });
+      };
+      es.onerror = () => {
+        if (syncRuntime.sse !== es) return;
+        if (syncRuntime.transport === 'ntfy-sse') {
+          syncRuntime.transport = 'ntfy-poll';
+        }
+        syncRuntime.mode = typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'live';
+        renderSyncStatus();
+      };
     } catch {
-      // Fallback without snapshot if passphrase is unusually long
-      root.CET6_QR.renderQRToCanvas(
-        canvas,
-        window.location.href.split("#")[0] + `#sync=${encodeURIComponent(state.roomPassphrase)}`,
-        { size: 220, margin: 4 }
-      );
+      // SSE unsupported
     }
   }
 
-  async function pullEngineA() {
-    if (!syncRuntime.roomId || syncRuntime.engineA === false) return false;
-    try {
-      const url = new URL(`api/sync?room=${encodeURIComponent(syncRuntime.roomId)}`, window.location.href);
-      const res = await fetch(url.toString(), { cache: "no-store" });
-      const ct = (res.headers.get("content-type") || "").toLowerCase();
-      if (!res.ok || !ct.includes("application/json")) {
-        syncRuntime.engineA = false;
-        return false;
-      }
-      const data = await res.json();
-      if (!data || !data.ok) {
-        if (res.status === 503 || res.status === 404) syncRuntime.engineA = false;
-        return false;
-      }
-      syncRuntime.engineA = true;
-      applyRemoteState(data.wordLog, data.customWords);
-      return true;
-    } catch {
-      if (syncRuntime.engineA === null) syncRuntime.engineA = false;
-      return false;
-    }
-  }
-
-  async function pushEngineA() {
-    if (!syncRuntime.roomId || syncRuntime.engineA !== true) return;
-    try {
-      const url = new URL("api/sync", window.location.href);
-      const res = await fetch(url.toString(), {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          room: syncRuntime.roomId,
-          updatedAt: state.updatedAt || Date.now(),
-          wordLog: state.wordLog,
-          customWords: state.customWords
-        })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data && data.ok) applyRemoteState(data.wordLog, data.customWords);
-      }
-    } catch {
-      // ignore transient error
-    }
-  }
-
-  async function pullNtfy(force) {
-    if (!syncRuntime.roomId) return;
-    const now = Date.now();
-    if (!force && now - syncRuntime.lastNtfyPollAt < 18000) return;
-    syncRuntime.lastNtfyPollAt = now;
-    try {
-      const res = await fetch(`${NTFY_BASE}/${syncRuntime.roomId}/json?poll=1&since=all`, { cache: "no-store" });
-      if (!res.ok) return;
-      const text = await res.text();
-      if (!text) return;
-      let mergedAny = false;
-      for (const line of text.split("\n")) {
+  async function pullNtfy(room) {
+    const resp = await fetch(`${NTFY_BASE}/${encodeURIComponent(room)}/json?poll=1&since=all`, {
+      cache: 'no-store'
+    });
+    if (!resp.ok) throw new Error(`ntfy pull ${resp.status}`);
+    syncRuntime.lastNtfyPullAt = Date.now();
+    const text = await resp.text();
+    let remoteAggregate = {};
+    if (text) {
+      for (const line of text.split('\n')) {
         if (!line.trim()) continue;
         try {
           const evt = JSON.parse(line);
-          if (evt && evt.event === "message" && evt.message) {
-            const decoded = decodeCompactV2(evt.message, BASE_DATA.VOCAB_DATA);
-            if (decoded && applyRemoteState(decoded.wordLog, decoded.customWords)) {
-              mergedAny = true;
+          if (evt && evt.event === 'message' && evt.message) {
+            const decoded = decodeWordLogV2(evt.message);
+            if (decoded) {
+              remoteAggregate = mergeWordLogs(remoteAggregate, decoded).merged;
             }
           }
         } catch {
           // ignore malformed line
         }
       }
-      if (mergedAny) updateSyncUi();
-    } catch {
-      // ignore offline
     }
+    const res = mergeWordLogs(state.wordLog, remoteAggregate);
+    if (res.remoteChangedLocal) {
+      applyMergedWordLog(res.merged, true);
+    }
+    syncRuntime.lastSyncedAt = Date.now();
+    syncRuntime.mode = 'live';
+    if (syncRuntime.transport !== 'ntfy-sse') {
+      syncRuntime.transport = 'ntfy-poll';
+    }
+    syncRuntime.errorHint = '';
+    return { localAhead: res.localAhead };
   }
 
-  async function pushNtfy() {
-    if (!syncRuntime.roomId) return;
-    const sig = currentPayloadSignature();
-    if (sig === syncRuntime.lastPushedSignature) return;
-    try {
-      const res = await fetch(`${NTFY_BASE}/${syncRuntime.roomId}`, {
-        method: "POST",
-        body: sig
-      });
-      if (res.ok) {
-        syncRuntime.lastPushedSignature = sig;
-      }
-    } catch {
-      // ignore offline
-    }
-  }
-
-  function scheduleSyncPush() {
-    if (!syncRuntime.roomId) return;
-    if (!$("syncModal").classList.contains("hidden")) {
-      renderQrCanvas();
-    }
-    if (syncRuntime.engineA === true) {
-      clearTimeout(syncRuntime.engineAPushTimer);
-      syncRuntime.engineAPushTimer = setTimeout(pushEngineA, 120);
-    }
-    clearTimeout(syncRuntime.ntfyPushTimer);
-    const ntfyDelay = syncRuntime.engineA === true ? 1500 : 850;
-    syncRuntime.ntfyPushTimer = setTimeout(pushNtfy, ntfyDelay);
-  }
-
-  function disconnectSync() {
-    clearInterval(syncRuntime.engineATimer);
-    clearInterval(syncRuntime.ntfyPollTimer);
-    clearTimeout(syncRuntime.engineAPushTimer);
-    clearTimeout(syncRuntime.ntfyPushTimer);
-    if (syncRuntime.sse) {
-      try { syncRuntime.sse.close(); } catch {}
-      syncRuntime.sse = null;
-    }
-    syncRuntime.roomId = "";
-    syncRuntime.engineA = null;
-    syncRuntime.connectedVia = "local";
-    syncRuntime.lastPushedSignature = "";
-  }
-
-  async function startSyncForPassphrase(passphrase, hasNewerSnapshot) {
-    const clean = String(passphrase || "").trim();
-    if (!clean) return;
-    disconnectSync();
-    state.roomPassphrase = clean;
-    saveLocalState();
-
-    const roomId = deriveRoomId(clean);
-    syncRuntime.roomId = roomId;
-    syncRuntime.connectedVia = "ntfy-poll";
-    updateSyncUi();
-
-    // Probe Engine A (/api/sync) if on http/https
-    if (window.location.protocol === "http:" || window.location.protocol === "https:") {
-      const okA = await pullEngineA();
-      if (okA) {
-        syncRuntime.engineATimer = setInterval(pullEngineA, 2200);
-        if (Object.keys(state.wordLog).length > 0 || hasNewerSnapshot) {
-          pushEngineA();
-        }
-      }
-    }
-
-    // Connect Engine B (ntfy.sh SSE + smart catch-up poll)
-    await pullNtfy(true);
-    if (typeof EventSource !== "undefined") {
-      try {
-        const es = new EventSource(`${NTFY_BASE}/${roomId}/sse`);
-        syncRuntime.sse = es;
-        es.onopen = () => {
-          syncRuntime.connectedVia = "sse";
-          updateSyncUi();
-        };
-        es.onmessage = (msgEvent) => {
-          try {
-            const evt = JSON.parse(msgEvent.data);
-            if (evt && evt.event === "message" && evt.message) {
-              const decoded = decodeCompactV2(evt.message, BASE_DATA.VOCAB_DATA);
-              if (decoded) applyRemoteState(decoded.wordLog, decoded.customWords);
-            }
-          } catch {
-            // ignore keepalive
-          }
-        };
-        es.onerror = () => {
-          if (syncRuntime.connectedVia === "sse") {
-            syncRuntime.connectedVia = "ntfy-poll";
-            updateSyncUi();
-          }
-        };
-      } catch {
-        // SSE unsupported
-      }
-    }
-
-    // Fallback poll every 35s only when SSE isn't active & Engine A isn't active
-    syncRuntime.ntfyPollTimer = setInterval(() => {
-      if (syncRuntime.engineA !== true && syncRuntime.connectedVia !== "sse") {
-        pullNtfy(false);
-      }
-    }, 35000);
-
-    // Push local progress if we have studied words or arrived with a QR snapshot
-    if (Object.keys(state.wordLog).length > 0 || state.customWords.length > 0 || hasNewerSnapshot) {
-      await pushNtfy();
-    }
-    updateSyncUi();
-  }
-
-  async function manualForceSync() {
-    if (!syncRuntime.roomId) return;
-    showToast("正在双向同步...");
-    if (syncRuntime.engineA === true) {
-      await pullEngineA();
-      await pushEngineA();
-    }
-    await pullNtfy(true);
-    syncRuntime.lastPushedSignature = "";
-    await pushNtfy();
-    showToast("已完成双向同步");
-  }
-
-  function applyHashSyncParams() {
-    const rawHash = window.location.hash || "";
-    if (!rawHash.includes("sync=")) return;
-    const params = new URLSearchParams(rawHash.slice(1));
-    const pass = params.get("sync");
-    const snap = params.get("d");
-    let snapApplied = false;
-    if (snap) {
-      const decodedSnap = decodeQrSnapshot(snap, BASE_DATA.VOCAB_DATA);
-      if (decodedSnap) {
-        snapApplied = applyRemoteState(decodedSnap, []);
-      }
-    }
-    if (pass && pass.trim()) {
-      $("roomPassInput").value = pass.trim();
-      startSyncForPassphrase(pass.trim(), snapApplied);
-      showToast(snapApplied ? "已扫码导入进度并开启双端同步" : `已加入同步房间：${pass.trim()}`);
-      try {
-        history.replaceState(null, "", window.location.pathname + window.location.search + `#sync=${encodeURIComponent(pass.trim())}`);
-      } catch {
-        // ignore
-      }
-    }
-  }
-
-  // -------------------------------------------------------------------
-  // Theme, Backup, Add Custom Word
-  // -------------------------------------------------------------------
-  function applyTheme(theme) {
-    state.theme = theme === "light" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", state.theme);
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) metaTheme.setAttribute("content", state.theme === "light" ? "#f6f3ec" : "#0e1116");
-    saveLocalState();
-  }
-
-  function exportJson() {
-    const payload = {
-      app: "cet6-sprint-hub",
-      exportedAt: new Date().toISOString(),
-      roomPassphrase: state.roomPassphrase,
-      wordLog: state.wordLog,
-      customWords: state.customWords
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `cet6-progress-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-    showToast("已导出进度 JSON");
-  }
-
-  function handleImportJson(file) {
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(String(reader.result || "{}"));
-        const changed = applyRemoteState(parsed.wordLog || {}, parsed.customWords || []);
-        if (parsed.roomPassphrase && !state.roomPassphrase) {
-          startSyncForPassphrase(parsed.roomPassphrase, changed);
-        } else if (changed) {
-          scheduleSyncPush();
-        }
-        showToast("已合并导入 JSON 进度与词库");
-      } catch {
-        showToast("JSON 格式无效，导入失败");
-      }
-    };
-    reader.readAsText(file, "utf-8");
-  }
-
-  function handleAddWord(e) {
-    e.preventDefault();
-    const word = $("nwWord").value.trim().replace(/'/g, "’");
-    const ipa = ($("nwIpa").value.trim() || "/—/").replace(/'/g, "’");
-    const pos = $("nwPos").value;
-    const rawMean = $("nwMean").value.trim().replace(/'/g, "’");
-    const mean = /^(n|v|adj|adv)\./.test(rawMean) ? rawMean : `${pos} ${rawMean}`;
-    const tip = ($("nwTip").value.trim() || "个人追加六级冲刺生词").replace(/'/g, "’");
-    const ex = ($("nwEx").value.trim() || `Keep reviewing ${word} before the exam.`).replace(/'/g, "’");
-    const cn = ($("nwCn").value.trim() || `考前坚持复习 ${word}。`).replace(/'/g, "’");
-
-    if (!word || !rawMean) return;
-    const exists = getAllWords().some((x) => x.word.toLowerCase() === word.toLowerCase());
-    if (exists) {
-      $("addWordMsg").textContent = `“${word}”已在词库中，无需重复添加`;
+  async function pushNtfy(room, force = false, snapshotToken = state.lastClockTs) {
+    const payload = encodeWordLogV2(state.wordLog);
+    if (!force && payload === syncRuntime.lastPushedPayload) {
+      if (state.lastClockTs === snapshotToken) syncRuntime.dirty = false;
+      syncRuntime.mode = 'live';
       return;
     }
-
-    const newItem = {
-      word,
-      ipa,
-      pos,
-      cat: "我的生词本",
-      mean,
-      tip,
-      syn: `${pos} —`,
-      hook: "个人手录记忆词",
-      scene: "考前重点补漏卡片",
-      root: `${pos} ${word}`,
-      confuse: `${pos} —`,
-      ex,
-      cn,
-      ts: Date.now()
-    };
-    state.customWords.push(newItem);
-    state.updatedAt = Date.now();
-    saveLocalState();
-    scheduleSyncPush();
-    renderStatsAndCategories();
-    renderActiveView();
-    $("addWordForm").reset();
-    $("addWordMsg").textContent = `已查重并追加「${word}」到我的生词本！`;
-    showToast(`已添加新词 ${word}`);
+    const resp = await fetch(`${NTFY_BASE}/${encodeURIComponent(room)}`, {
+      method: 'POST',
+      body: payload
+    });
+    if (!resp.ok) throw new Error(`ntfy push ${resp.status}`);
+    syncRuntime.lastPushedPayload = payload;
+    syncRuntime.lastSyncedAt = Date.now();
+    syncRuntime.mode = 'live';
+    if (syncRuntime.transport !== 'ntfy-sse') {
+      syncRuntime.transport = 'ntfy-poll';
+    }
+    syncRuntime.errorHint = '';
+    if (state.lastClockTs === snapshotToken) {
+      syncRuntime.dirty = false;
+    }
   }
 
-  // -------------------------------------------------------------------
-  // Events & Boot
-  // -------------------------------------------------------------------
-  function bindEvents() {
-    // Tabs
-    document.querySelectorAll(".tab-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        ui.mode = btn.getAttribute("data-mode");
-        renderActiveView();
-      });
-    });
-
-    // Filters
-    $("catFilter").addEventListener("change", (e) => {
-      ui.catFilter = e.target.value;
-      ui.cardIndex = 0;
-      ui.flipped = false;
-      renderActiveView();
-    });
-    $("statusFilter").addEventListener("change", (e) => {
-      ui.statusFilter = e.target.value;
-      ui.cardIndex = 0;
-      ui.flipped = false;
-      renderActiveView();
-    });
-    $("searchInput").addEventListener("input", (e) => {
-      ui.search = e.target.value;
-      ui.cardIndex = 0;
-      ui.flipped = false;
-      renderActiveView();
-    });
-    $("weakFirstBtn").addEventListener("click", () => {
-      ui.weakFirst = !ui.weakFirst;
-      $("weakFirstBtn").classList.toggle("active", ui.weakFirst);
-      ui.cardIndex = 0;
-      renderActiveView();
-    });
-    $("shuffleBtn").addEventListener("click", () => {
-      if (ui.shuffledOrder) {
-        ui.shuffledOrder = null;
-        $("shuffleBtn").classList.remove("active");
-      } else {
-        ui.shuffledOrder = shuffleArr(getAllWords().map((w) => w.word));
-        $("shuffleBtn").classList.add("active");
+  async function tryApiSync(room, forcePush, snapshotToken) {
+    try {
+      if (forcePush || syncRuntime.dirty) {
+        const resp = await fetch('api/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          cache: 'no-store',
+          body: JSON.stringify({ room, wordLog: state.wordLog })
+        });
+        const ct = (resp.headers.get('content-type') || '').toLowerCase();
+        if (!resp.ok || !ct.includes('application/json')) {
+          if (syncRuntime.apiAvailable === null || resp.status === 404 || resp.status === 503) {
+            syncRuntime.apiAvailable = false;
+            return false;
+          }
+          throw new Error(`api push ${resp.status}`);
+        }
+        const data = await resp.json().catch(() => null);
+        if (!data || !isPlainObject(data) || !('wordLog' in data)) {
+          syncRuntime.apiAvailable = false;
+          return false;
+        }
+        syncRuntime.apiAvailable = true;
+        syncRuntime.transport = 'api';
+        const res = mergeWordLogs(state.wordLog, data.wordLog || {});
+        applyMergedWordLog(res.merged, res.remoteChangedLocal);
+        syncRuntime.serverVersion = Number(data.version) || 1;
+        syncRuntime.lastSyncedAt = Date.now();
+        syncRuntime.mode = 'live';
+        syncRuntime.errorHint = '';
+        if (state.lastClockTs === snapshotToken) {
+          syncRuntime.dirty = false;
+        }
+        return true;
       }
-      ui.cardIndex = 0;
-      ui.flipped = false;
-      renderActiveView();
-    });
 
-    // Flashcard
-    $("flashcardBox").addEventListener("click", (e) => {
-      if (e.target.closest("button")) return;
-      ui.flipped = !ui.flipped;
-      renderFlashcard();
-    });
-    $("fcSpeakBtn").addEventListener("click", (e) => {
-      e.stopPropagation();
-      const list = getFilteredWords();
-      if (list[ui.cardIndex]) speakText(list[ui.cardIndex].word);
-    });
-    $("fcSpeakExBtn").addEventListener("click", (e) => {
-      e.stopPropagation();
-      const list = getFilteredWords();
-      if (list[ui.cardIndex]) speakText(list[ui.cardIndex].ex);
-    });
-    $("prevCardBtn").addEventListener("click", () => {
-      ui.cardIndex--;
-      ui.flipped = false;
-      renderFlashcard();
-    });
-    $("nextCardBtn").addEventListener("click", () => {
-      ui.cardIndex++;
-      ui.flipped = false;
-      renderFlashcard();
-    });
-    $("markWeakBtn").addEventListener("click", () => {
-      const list = getFilteredWords();
-      if (!list[ui.cardIndex]) return;
-      const w = list[ui.cardIndex].word;
-      setWordStatus(w, "weak");
-      ui.cardIndex++;
-      ui.flipped = false;
-      renderFlashcard();
-    });
-    $("markMasteredBtn").addEventListener("click", () => {
-      const list = getFilteredWords();
-      if (!list[ui.cardIndex]) return;
-      const w = list[ui.cardIndex].word;
-      setWordStatus(w, "mastered");
-      ui.cardIndex++;
-      ui.flipped = false;
-      renderFlashcard();
-    });
-
-    // Keyboard shortcuts on Flashcard
-    document.addEventListener("keydown", (e) => {
-      if (ui.mode !== "flashcard") return;
-      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
-      if (!$("syncModal").classList.contains("hidden") || !$("dataModal").classList.contains("hidden")) return;
-      if (e.code === "Space") {
-        e.preventDefault();
-        ui.flipped = !ui.flipped;
-        renderFlashcard();
-      } else if (e.key === "1") {
-        $("markWeakBtn").click();
-      } else if (e.key === "2") {
-        $("markMasteredBtn").click();
-      } else if (e.key === "ArrowLeft") {
-        $("prevCardBtn").click();
-      } else if (e.key === "ArrowRight") {
-        $("nextCardBtn").click();
+      const since = syncRuntime.serverVersion || 0;
+      const resp = await fetch(`api/sync?room=${encodeURIComponent(room)}&since=${since}`, { cache: 'no-store' });
+      const ct = (resp.headers.get('content-type') || '').toLowerCase();
+      if (!resp.ok || !ct.includes('application/json')) {
+        if (syncRuntime.apiAvailable === null || resp.status === 404 || resp.status === 503) {
+          syncRuntime.apiAvailable = false;
+          return false;
+        }
+        throw new Error(`api pull ${resp.status}`);
       }
-    });
-
-    // Word list delegation
-    $("expandAllBtn").addEventListener("click", () => {
-      ui.expandAll = !ui.expandAll;
-      renderWordList();
-    });
-    $("wordListContainer").addEventListener("click", (e) => {
-      const row = e.target.closest(".word-row");
-      if (!row) return;
-      const word = row.getAttribute("data-word");
-      const actEl = e.target.closest("[data-action]");
-      if (!actEl) return;
-      const action = actEl.getAttribute("data-action");
-      if (action === "toggle-extra") {
-        row.querySelector(".word-row-extra").classList.toggle("hidden");
-      } else if (action === "speak") {
-        speakText(word);
-      } else if (action === "weak") {
-        setWordStatus(word, "weak");
-        renderWordList();
-      } else if (action === "mastered") {
-        setWordStatus(word, "mastered");
-        renderWordList();
+      const data = await resp.json().catch(() => null);
+      if (!data || !isPlainObject(data) || (!('wordLog' in data) && !('unchanged' in data))) {
+        syncRuntime.apiAvailable = false;
+        return false;
       }
-    });
-
-    // Quiz
-    $("startQuizBtn").addEventListener("click", startQuiz);
-
-    // Stories
-    $("seriesMyBtn").addEventListener("click", () => {
-      ui.storySeries = "my";
-      ui.storyIndex = 0;
-      $("storyInspector").classList.add("hidden");
-      renderStoryTheater();
-    });
-    $("seriesJuneBtn").addEventListener("click", () => {
-      ui.storySeries = "june26";
-      ui.storyIndex = 0;
-      $("storyInspector").classList.add("hidden");
-      renderStoryTheater();
-    });
-    $("inspCloseBtn").addEventListener("click", () => $("storyInspector").classList.add("hidden"));
-
-    // Theme
-    $("themeBtn").addEventListener("click", () => {
-      applyTheme(state.theme === "dark" ? "light" : "dark");
-    });
-
-    // Sync Modal
-    $("syncBtn").addEventListener("click", () => {
-      $("roomPassInput").value = state.roomPassphrase || "";
-      updateSyncUi();
-      $("syncModal").classList.remove("hidden");
-    });
-    $("closeSyncModal").addEventListener("click", () => $("syncModal").classList.add("hidden"));
-    $("syncModal").addEventListener("click", (e) => {
-      if (e.target === $("syncModal")) $("syncModal").classList.add("hidden");
-    });
-    $("genPassBtn").addEventListener("click", () => {
-      const code = "cet6-" + Math.random().toString(36).slice(2, 7);
-      $("roomPassInput").value = code;
-    });
-    $("joinRoomBtn").addEventListener("click", () => {
-      const pass = $("roomPassInput").value.trim();
-      if (!pass || pass.length < 3) {
-        showToast("请输入至少 3 个字符的口令");
-        return;
+      syncRuntime.apiAvailable = true;
+      syncRuntime.transport = 'api';
+      if (data.unchanged) {
+        syncRuntime.mode = 'live';
+        syncRuntime.lastSyncedAt = Date.now();
+        return true;
       }
-      startSyncForPassphrase(pass, false);
-      showToast(`已进入双端同步房间：${pass}`);
-    });
-    $("copySyncLinkBtn").addEventListener("click", async () => {
-      const url = buildShareUrl();
-      try {
-        await navigator.clipboard.writeText(url);
-        showToast("已复制直达同步链接（含最新进度）");
-      } catch {
-        prompt("请复制以下同步链接：", url);
+      const remoteVer = Number(data.version) || 0;
+      const res = mergeWordLogs(state.wordLog, data.wordLog || {});
+      applyMergedWordLog(res.merged, res.remoteChangedLocal);
+      syncRuntime.serverVersion = remoteVer;
+      syncRuntime.lastSyncedAt = Date.now();
+      syncRuntime.mode = 'live';
+      syncRuntime.errorHint = '';
+      if (res.localAhead) {
+        syncRuntime.dirty = true;
+        setTimeout(() => syncWithServer({ forcePush: true }), 40);
       }
-    });
-    $("manualSyncNowBtn").addEventListener("click", manualForceSync);
-    $("forceSyncBtn").addEventListener("click", manualForceSync);
-    $("leaveRoomBtn").addEventListener("click", () => {
-      disconnectSync();
-      state.roomPassphrase = "";
-      saveLocalState();
-      updateSyncUi();
-      showToast("已断开同步房间");
-    });
+      return true;
+    } catch {
+      if (syncRuntime.apiAvailable === null) {
+        syncRuntime.apiAvailable = false;
+        return false;
+      }
+      throw new Error('api sync failed');
+    }
+  }
 
-    // Data Modal
-    $("dataBtn").addEventListener("click", () => $("dataModal").classList.remove("hidden"));
-    $("closeDataModal").addEventListener("click", () => $("dataModal").classList.add("hidden"));
-    $("dataModal").addEventListener("click", (e) => {
-      if (e.target === $("dataModal")) $("dataModal").classList.add("hidden");
-    });
-    $("exportJsonBtn").addEventListener("click", exportJson);
-    $("importJsonInput").addEventListener("change", (e) => {
-      if (e.target.files && e.target.files[0]) handleImportJson(e.target.files[0]);
-      e.target.value = "";
-    });
-    $("resetProgressBtn").addEventListener("click", () => {
-      const now = Date.now();
-      for (const item of getAllWords()) {
-        if (state.wordLog[item.word] && state.wordLog[item.word].s !== "none") {
-          state.wordLog[item.word] = { s: "none", ts: now };
+  async function syncWithServer({ forcePush = false, pull = false } = {}) {
+    const room = deriveRoomId(state.syncPassphrase);
+    if (!room || isFileProtocol()) return;
+    if (syncRuntime.inFlight) return;
+
+    syncRuntime.inFlight = true;
+    const snapshotToken = state.lastClockTs;
+    const isInitial = syncRuntime.mode === 'idle' || (syncRuntime.apiAvailable === null && syncRuntime.lastNtfyPullAt === 0 && syncRuntime.serverVersion === 0);
+    if (isInitial) {
+      syncRuntime.mode = 'connecting';
+      renderSyncStatus();
+    }
+
+    try {
+      if (syncRuntime.apiAvailable !== false) {
+        const apiDone = await tryApiSync(room, forcePush, snapshotToken);
+        if (apiDone) {
+          renderSyncStatus();
+          return;
         }
       }
-      state.updatedAt = now;
-      saveLocalState();
-      scheduleSyncPush();
-      renderStatsAndCategories();
-      renderActiveView();
-      showToast("已重置全部掌握标记");
-    });
-    $("addWordForm").addEventListener("submit", handleAddWord);
 
-    // Hash change & page visibility catch-up
-    window.addEventListener("hashchange", applyHashSyncParams);
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible" && syncRuntime.roomId) {
-        if (syncRuntime.engineA === true) pullEngineA();
-        pullNtfy(false);
+      if ((!syncRuntime.sse || syncRuntime.sse.readyState === 2) && typeof EventSource !== 'undefined') {
+        openNtfySse(room);
+      }
+
+      let localAhead = false;
+      if (forcePush || pull || syncRuntime.transport !== 'ntfy-sse' || syncRuntime.lastNtfyPullAt === 0) {
+        const pullRes = await pullNtfy(room);
+        localAhead = !!pullRes.localAhead;
+      }
+
+      if (forcePush || syncRuntime.dirty || localAhead) {
+        await pushNtfy(room, forcePush, snapshotToken);
+      }
+
+      renderSyncStatus();
+    } catch {
+      syncRuntime.mode = isFileProtocol() ? 'idle' : 'offline';
+      renderSyncStatus();
+    } finally {
+      syncRuntime.inFlight = false;
+      if (syncRuntime.dirty && !syncRuntime.pushTimer && syncRuntime.mode === 'live' && state.lastClockTs !== snapshotToken) {
+        scheduleSyncPush(120);
+      }
+    }
+  }
+
+  function applyMergedWordLog(mergedLog, changed) {
+    state.wordLog = mergedLog;
+    const derived = deriveStatusMaps(mergedLog);
+    state.masteredVocab = derived.masteredVocab;
+    state.weakVocab = derived.weakVocab;
+    let maxTs = state.lastClockTs;
+    for (const entry of Object.values(mergedLog)) {
+      if (entry.ts > maxTs) maxTs = entry.ts;
+    }
+    state.lastClockTs = maxTs;
+    persist();
+    if (changed) {
+      renderVocab();
+    } else {
+      updateHeaderStats();
+    }
+  }
+
+  function scheduleSyncPush(delayMs) {
+    if (!deriveRoomId(state.syncPassphrase) || isFileProtocol()) return;
+    const waitMs = typeof delayMs === 'number'
+      ? delayMs
+      : (syncRuntime.apiAvailable === true ? 120 : 500);
+    syncRuntime.dirty = true;
+    clearTimeout(syncRuntime.pushTimer);
+    syncRuntime.pushTimer = setTimeout(() => {
+      syncRuntime.pushTimer = null;
+      syncWithServer({ forcePush: true });
+    }, waitMs);
+  }
+
+  function schedulePollTick() {
+    clearTimeout(syncRuntime.pollTimer);
+    if (!deriveRoomId(state.syncPassphrase) || isFileProtocol()) return;
+    const intervalMs = syncRuntime.apiAvailable === true ? 2200 : 15000;
+    syncRuntime.pollTimer = setTimeout(async () => {
+      if (document.visibilityState === 'visible') {
+        if (syncRuntime.apiAvailable === true || syncRuntime.transport !== 'ntfy-sse' || syncRuntime.dirty) {
+          await syncWithServer({ forcePush: syncRuntime.dirty });
+        }
+      }
+      schedulePollTick();
+    }, intervalMs);
+  }
+
+  function startSyncLoop() {
+    stopSyncLoop();
+    if (!deriveRoomId(state.syncPassphrase) || isFileProtocol()) {
+      syncRuntime.mode = 'idle';
+      renderSyncStatus();
+      return;
+    }
+    syncWithServer({ forcePush: Object.keys(state.wordLog).length > 0 || syncRuntime.dirty })
+      .finally(() => {
+        if (deriveRoomId(state.syncPassphrase)) schedulePollTick();
+      });
+  }
+
+  function stopSyncLoop() {
+    clearTimeout(syncRuntime.pollTimer);
+    clearTimeout(syncRuntime.pushTimer);
+    syncRuntime.pollTimer = null;
+    syncRuntime.pushTimer = null;
+    closeNtfySse();
+    syncRuntime.transport = 'none';
+    syncRuntime.lastPushedPayload = '';
+    syncRuntime.lastNtfyPullAt = 0;
+  }
+
+  function setWordStatus(word, status) {
+    if (!VALID_WORDS.has(word)) return;
+    const ts = monotonicTs();
+    state.wordLog[word] = { s: status, ts };
+    const derived = deriveStatusMaps(state.wordLog);
+    state.masteredVocab = derived.masteredVocab;
+    state.weakVocab = derived.weakVocab;
+    persist();
+    scheduleSyncPush();
+  }
+
+  // Countdown calculation (based on Dec 12, 2026 exam date)
+  function updateCountdown() {
+    const el = document.getElementById('countdown-days');
+    if (!el) return;
+    const now = new Date();
+    const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const examMidnight = new Date(2026, 11, 12);
+    const days = Math.max(0, Math.round((examMidnight - todayMidnight) / (1000 * 60 * 60 * 24)));
+    el.textContent = days;
+  }
+
+  function updateHeaderStats() {
+    const total = VOCAB_BANK.length;
+    const masteredCount = VOCAB_BANK.filter(item => state.masteredVocab[item.word]).length;
+    const weakCount = VOCAB_BANK.filter(item => state.weakVocab[item.word]).length;
+    const pct = total ? Math.round((masteredCount / total) * 100) : 0;
+
+    const totalEl = document.getElementById('vocab-total-count');
+    if (totalEl) totalEl.textContent = total;
+    const masteredEl = document.getElementById('vocab-mastered-count');
+    if (masteredEl) masteredEl.textContent = masteredCount;
+    const headerWeakEl = document.getElementById('header-weak-count');
+    if (headerWeakEl) headerWeakEl.textContent = weakCount;
+    const weakBtnCountEl = document.getElementById('weak-count');
+    if (weakBtnCountEl) weakBtnCountEl.textContent = weakCount;
+    const barEl = document.getElementById('vocab-progress-bar');
+    if (barEl) barEl.style.width = pct + '%';
+  }
+
+  // POS Metadata & Formatting
+  const POS_META = {
+    'v.': { zh: '动词', cls: 'pos-v' },
+    'vt.': { zh: '及物动词', cls: 'pos-v' },
+    'vi.': { zh: '不及物动词', cls: 'pos-v' },
+    'v.-ing': { zh: '动词-ing', cls: 'pos-v' },
+    'v.-ed': { zh: '过去分词', cls: 'pos-v' },
+    'n.': { zh: '名词', cls: 'pos-n' },
+    'n.(pl.)': { zh: '名词复数', cls: 'pos-n' },
+    'adj.': { zh: '形容词', cls: 'pos-adj' },
+    'adv.': { zh: '副词', cls: 'pos-adv' },
+    'prep.': { zh: '介词', cls: 'pos-other' },
+    'conj.': { zh: '连词', cls: 'pos-other' },
+    'phr.': { zh: '短语', cls: 'pos-other' }
+  };
+
+  function escapeHtml(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function normalizePosToken(tok) {
+    const t = String(tok || '').trim();
+    if (t === 'v-ing') return 'v.-ing';
+    if (t === 'v-ed') return 'v.-ed';
+    return t;
+  }
+
+  function renderPosBadges(posStr, withZh) {
+    const parts = String(posStr || '').split('/').map(normalizePosToken).filter(Boolean);
+    return parts.map(tok => {
+      const meta = POS_META[tok] || { zh: '', cls: 'pos-other' };
+      const label = withZh && meta.zh ? `${tok} ${meta.zh}` : tok;
+      return `<span class="pos-badge ${meta.cls}">${escapeHtml(label)}</span>`;
+    }).join('');
+  }
+
+  function getPrimaryPosKey(posStr) {
+    const first = normalizePosToken(String(posStr || '').split('/')[0]);
+    if (['v.', 'vt.', 'vi.', 'v.-ing', 'v.-ed'].includes(first)) return 'v';
+    if (['n.', 'n.(pl.)'].includes(first)) return 'n';
+    if (first === 'adj.') return 'adj';
+    if (first === 'adv.') return 'adv';
+    return 'other';
+  }
+
+  function formatPosText(text) {
+    const safe = escapeHtml(text);
+    const single = '(?:n\\.\\(pl\\.\\)|v\\.-ing|v\\.-ed|v-ing|v-ed|adj\\.|adv\\.|prep\\.|conj\\.|phr\\.|vt\\.|vi\\.|v\\.|n\\.)';
+    const re = new RegExp(`(^|[^A-Za-z0-9-])(${single}(?:\\/${single})*)(?![A-Za-z])`, 'g');
+    return safe.replace(re, (_, prefix, group) => {
+      const badges = group.split('/').map(rawTok => {
+        const norm = normalizePosToken(rawTok);
+        const meta = POS_META[norm] || { cls: 'pos-other' };
+        return `<span class="pos-inline ${meta.cls}">${norm}</span>`;
+      }).join('<span class="text-muted">/</span>');
+      return `${prefix}${badges}`;
+    });
+  }
+
+  let workingDeck = [...VOCAB_BANK];
+  function getFilteredVocab() {
+    const q = (state.searchQuery || '').trim().toLowerCase();
+    let list = workingDeck.filter(item => state.vocabCategory === '全部' || item.cat === state.vocabCategory);
+    if (state.weakOnly) {
+      list = list.filter(item => state.weakVocab[item.word]);
+    }
+    if (q) {
+      list = list.filter(item =>
+        item.word.toLowerCase().includes(q) ||
+        (item.pos && item.pos.toLowerCase().includes(q)) ||
+        (item.mean && item.mean.toLowerCase().includes(q)) ||
+        (item.syn && item.syn.toLowerCase().includes(q)) ||
+        (item.confuse && item.confuse.toLowerCase().includes(q))
+      );
+    }
+    return list;
+  }
+
+  let currentQuiz = null;
+
+  function buildQuizQuestion() {
+    const pool = getFilteredVocab();
+    const source = pool.length >= 1 ? pool : VOCAB_BANK;
+    const target = source[Math.floor(Math.random() * source.length)];
+    const validPool = VOCAB_BANK.filter(
+      w => w.word !== target.word && w.mean !== target.mean && !w.word.startsWith(target.word) && !target.word.startsWith(w.word)
+    );
+    const targetPosKey = getPrimaryPosKey(target.pos);
+    const samePos = validPool.filter(w => getPrimaryPosKey(w.pos) === targetPosKey).sort(() => Math.random() - 0.5);
+    const diffPos = validPool.filter(w => getPrimaryPosKey(w.pos) !== targetPosKey).sort(() => Math.random() - 0.5);
+    const distractors = [...samePos, ...diffPos].slice(0, 3);
+    const options = [target, ...distractors].sort(() => Math.random() - 0.5);
+    currentQuiz = { target, options, answered: null };
+  }
+
+  function renderVocabStory() {
+    const panel = document.getElementById('vocab-story-panel');
+    if (!panel) return;
+    if (!['我的生词本', '26年6月真题', '全部'].includes(state.vocabCategory)) {
+      panel.classList.add('hidden');
+      return;
+    }
+    panel.classList.remove('hidden');
+    const isOpen = !!state.showStoryPanel;
+    const hideHints = !!state.hideStoryHints;
+    const myVocabTotal = VOCAB_BANK.filter(w => w.cat === '我的生词本').length;
+    const june26Total = VOCAB_BANK.filter(w => w.cat === '26年6月真题').length;
+
+    let stories = MY_VOCAB_STORIES;
+    let storyHeading = `📖 我的${myVocabTotal}词 · ${MY_VOCAB_STORIES.length}幕荒诞剧情串记`;
+    if (state.vocabCategory === '26年6月真题') {
+      stories = JUNE26_VOCAB_STORIES;
+      storyHeading = `📖 26年6月真题${june26Total}词 · ${JUNE26_VOCAB_STORIES.length}幕真题剧情串记`;
+    } else if (state.vocabCategory === '全部') {
+      stories = [...MY_VOCAB_STORIES, ...JUNE26_VOCAB_STORIES];
+      storyHeading = `📖 词本+真题 ${myVocabTotal + june26Total}词 · ${stories.length}幕剧情串记`;
+    }
+
+    const activeIdx = Math.min(Math.max(0, Number(state.activeStoryIdx) || 0), stories.length - 1);
+    const activeStory = stories[activeIdx];
+    const storyTotal = stories.length;
+
+    const storyTabsHtml = stories.map((s, idx) => {
+      const isActive = idx === activeIdx;
+      return `<button type="button" data-story-idx="${idx}" class="btn btn-sm story-switch-btn ${isActive ? 'btn-primary-soft' : 'btn-ghost'}">${escapeHtml(s.title)}</button>`;
+    }).join('');
+
+    const storyHtml = activeStory.segments.map(seg => {
+      if (seg.word) {
+        const found = VOCAB_BANK.find(w => w.word === seg.word);
+        const hintSpan = hideHints
+          ? ''
+          : `<span class="text-xs text-muted">(${found ? formatPosText(found.pos) + ' ' : ''}${escapeHtml(seg.hint)})</span> `;
+        return `<button type="button" data-word="${escapeHtml(seg.word)}" class="story-word-btn">${escapeHtml(seg.word)}</button>${hintSpan}`;
+      }
+      return `<span>${escapeHtml(seg.text)}</span>`;
+    }).join('');
+
+    panel.innerHTML = `
+      <div class="story-header">
+        <div class="story-heading">
+          ${storyHeading}<span class="story-subhint">（点击单词直达记忆卡）</span>
+        </div>
+        <div class="nav-group">
+          ${isOpen ? `<button id="toggle-story-hints-btn" type="button" class="btn btn-sm btn-ghost">${hideHints ? '👀 显示中文' : '🙈 隐藏中文'}</button>` : ''}
+          <button id="toggle-story-panel-btn" type="button" class="btn btn-sm ${isOpen ? 'btn-ghost' : 'btn-primary-soft'}">
+            ${isOpen ? '收起故事' : `展开 ${storyTotal} 幕剧情`}
+          </button>
+        </div>
+      </div>
+      ${
+        isOpen
+          ? `<div class="story-body">
+               <div class="story-tabs">${storyTabsHtml}</div>
+               <div class="story-text">${storyHtml}</div>
+             </div>`
+          : ''
+      }
+    `;
+
+    const togglePanelBtn = document.getElementById('toggle-story-panel-btn');
+    if (togglePanelBtn) {
+      togglePanelBtn.onclick = () => {
+        state.showStoryPanel = !state.showStoryPanel;
+        persist();
+        renderVocabStory();
+      };
+    }
+    const toggleHintsBtn = document.getElementById('toggle-story-hints-btn');
+    if (toggleHintsBtn) {
+      toggleHintsBtn.onclick = () => {
+        state.hideStoryHints = !state.hideStoryHints;
+        persist();
+        renderVocabStory();
+      };
+    }
+    panel.querySelectorAll('.story-switch-btn').forEach(btn => {
+      btn.onclick = () => {
+        state.activeStoryIdx = Number(btn.dataset.storyIdx) || 0;
+        persist();
+        renderVocabStory();
+      };
+    });
+    panel.querySelectorAll('.story-word-btn').forEach(btn => {
+      btn.onclick = () => {
+        const targetWord = btn.dataset.word;
+        const foundWord = VOCAB_BANK.find(w => w.word === targetWord);
+        state.vocabCategory = foundWord ? foundWord.cat : '我的生词本';
+        state.weakOnly = false;
+        state.searchQuery = '';
+        const searchInput = document.getElementById('vocab-search');
+        if (searchInput) searchInput.value = '';
+        state.vocabMode = 'flashcard';
+        const targetDeck = getFilteredVocab();
+        const foundIdx = targetDeck.findIndex(w => w.word === targetWord);
+        state.cardIndex = foundIdx >= 0 ? foundIdx : 0;
+        state.showCardBack = true;
+        persist();
+        renderVocab();
+      };
+    });
+  }
+
+  function renderVocab() {
+    const myVocabCount = VOCAB_BANK.filter(w => w.cat === '我的生词本').length;
+    const june26Count = VOCAB_BANK.filter(w => w.cat === '26年6月真题').length;
+    const filterEl = document.getElementById('vocab-cat-filters');
+    if (!filterEl) return;
+
+    filterEl.innerHTML = '';
+    VALID_CATS.forEach(c => {
+      const active = state.vocabCategory === c;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = active ? 'btn btn-sm btn-primary' : 'btn btn-sm btn-ghost';
+      btn.textContent = c === '我的生词本' ? `${c} (${myVocabCount})` : c === '26年6月真题' ? `${c} (${june26Count})` : c;
+      btn.onclick = () => {
+        state.vocabCategory = c;
+        state.cardIndex = 0;
+        state.showCardBack = false;
+        state.activeStoryIdx = 0;
+        persist();
+        if (state.vocabMode === 'quiz') buildQuizQuestion();
+        renderVocab();
+      };
+      filterEl.appendChild(btn);
+    });
+
+    const weakBtn = document.getElementById('toggle-weak-only');
+    if (weakBtn) {
+      weakBtn.className = state.weakOnly ? 'btn btn-sm btn-danger-soft' : 'btn btn-sm btn-ghost';
+    }
+
+    const fcBtn = document.getElementById('mode-flashcard-btn');
+    const qzBtn = document.getElementById('mode-quiz-btn');
+    const lsBtn = document.getElementById('mode-list-btn');
+    if (fcBtn) fcBtn.className = `btn btn-sm ${state.vocabMode === 'flashcard' ? 'btn-primary' : 'btn-ghost'}`;
+    if (qzBtn) qzBtn.className = `btn btn-sm ${state.vocabMode === 'quiz' ? 'btn-primary' : 'btn-ghost'}`;
+    if (lsBtn) lsBtn.className = `btn btn-sm ${state.vocabMode === 'list' ? 'btn-primary' : 'btn-ghost'}`;
+
+    const deck = getFilteredVocab();
+    const masteredInDeck = deck.filter(w => state.masteredVocab[w.word]).length;
+    const statusEl = document.getElementById('vocab-status-text');
+    if (statusEl) {
+      statusEl.textContent = `当前筛选：${deck.length} 词 · 本组已掌握 ${masteredInDeck} 词`;
+    }
+
+    renderVocabStory();
+
+    const fcView = document.getElementById('vocab-flashcard-view');
+    const qzView = document.getElementById('vocab-quiz-view');
+    const lsView = document.getElementById('vocab-list-view');
+    if (!fcView || !qzView || !lsView) return;
+
+    if (state.vocabMode === 'flashcard') {
+      fcView.classList.remove('hidden');
+      qzView.classList.add('hidden');
+      lsView.classList.add('hidden');
+      const box = document.getElementById('flashcard-box');
+      const clearMarkBtn = document.getElementById('clear-mark-btn');
+      if (!box) return;
+
+      if (deck.length === 0) {
+        if (clearMarkBtn) clearMarkBtn.classList.add('hidden');
+        const hasQuery = !!(state.searchQuery && state.searchQuery.trim());
+        const safeQ = escapeHtml(state.searchQuery.trim());
+        box.innerHTML = hasQuery
+          ? `<div class="empty-state">
+               <div style="font-size:1rem;font-weight:600">未找到匹配单词 🔍</div>
+               <div class="text-xs text-muted">当前搜索词 “${safeQ}” 在该分组下无匹配项</div>
+               <button id="clear-search-btn" type="button" class="btn btn-sm btn-ghost">清空搜索</button>
+             </div>`
+          : `<div class="empty-state">
+               <div style="font-size:1rem;font-weight:600">错词本目前为空 🎉</div>
+               <div class="text-xs text-muted">点击上方「错词本」关闭筛选，或做自测收集生词</div>
+             </div>`;
+        const clearBtn = document.getElementById('clear-search-btn');
+        if (clearBtn) {
+          clearBtn.onclick = () => {
+            state.searchQuery = '';
+            const si = document.getElementById('vocab-search');
+            if (si) si.value = '';
+            state.cardIndex = 0;
+            state.showCardBack = false;
+            persist();
+            renderVocab();
+          };
+        }
+        updateHeaderStats();
+        return;
+      }
+
+      if (!Number.isInteger(state.cardIndex) || state.cardIndex < 0 || state.cardIndex >= deck.length) {
+        state.cardIndex = 0;
+      }
+      const item = deck[state.cardIndex];
+      const isMastered = !!state.masteredVocab[item.word];
+      const isWeak = !!state.weakVocab[item.word];
+      if (clearMarkBtn) clearMarkBtn.classList.toggle('hidden', !isMastered && !isWeak);
+
+      box.innerHTML = `
+        <div class="card-meta-row">
+          <div class="tag-group">
+            <span class="tag tag-primary">${escapeHtml(item.cat)}</span>
+            ${isMastered ? '<span class="tag tag-success">已掌握</span>' : ''}
+            ${isWeak ? '<span class="tag tag-error">错词本</span>' : ''}
+          </div>
+          <span class="card-counter">${state.cardIndex + 1} / ${deck.length}</span>
+        </div>
+
+        <div id="card-front-tap" class="card-front" title="点击翻转卡片">
+          <div class="word-head">${escapeHtml(item.word)}</div>
+          <div class="word-sub">
+            <span class="ipa">${escapeHtml(item.ipa)}</span>
+            <span class="text-muted">·</span>
+            <span class="pos-group">${renderPosBadges(item.pos, true)}</span>
+          </div>
+        </div>
+
+        ${
+          state.showCardBack
+            ? `<div class="card-back">
+                 <div class="mean-line">${formatPosText(item.mean)}</div>
+                 <div class="tip-box">💡 ${formatPosText(item.tip)}</div>
+
+                 <div class="mnemonic-section">
+                   <div class="section-label">🧠 立体背诵三板斧</div>
+                   <div class="hook-box">
+                     <div class="info-box-title text-primary">⚡ 拆词 / 谐音秒记</div>
+                     <div>${escapeHtml(item.hook)}</div>
+                   </div>
+                   <div class="two-col-grid">
+                     <div class="info-box">
+                       <div class="info-box-title text-success">🎬 画面故事联想</div>
+                       <div>${escapeHtml(item.scene)}</div>
+                     </div>
+                     <div class="info-box">
+                       <div class="info-box-title text-primary">🌳 词根族谱串记</div>
+                       <div>${formatPosText(item.root)}</div>
+                     </div>
+                   </div>
+                 </div>
+
+                 <div class="two-col-grid">
+                   <div class="info-box">
+                     <div class="info-box-title text-primary">🔁 近义词 / 同义替换</div>
+                     <div>${formatPosText(item.syn)}</div>
+                   </div>
+                   <div class="info-box">
+                     <div class="info-box-title text-warning">⚠️ 形近词排雷对照</div>
+                     <div>${formatPosText(item.confuse)}</div>
+                   </div>
+                 </div>
+
+                 <div class="example-box">
+                   <div>${escapeHtml(item.ex)}</div>
+                   <div class="text-muted">${escapeHtml(item.cn)}</div>
+                 </div>
+               </div>`
+            : `<div class="reveal-wrap">
+                 <button id="reveal-card-btn" type="button" class="btn btn-md btn-secondary">
+                   👀 翻开卡片：看秒记 · 画面 · 词根 · 排雷
+                 </button>
+               </div>`
+        }
+      `;
+
+      const revBtn = document.getElementById('reveal-card-btn');
+      if (revBtn) {
+        revBtn.onclick = () => {
+          state.showCardBack = true;
+          persist();
+          renderVocab();
+        };
+      }
+      const frontTap = document.getElementById('card-front-tap');
+      if (frontTap) {
+        frontTap.onclick = () => {
+          state.showCardBack = !state.showCardBack;
+          persist();
+          renderVocab();
+        };
+      }
+    } else if (state.vocabMode === 'quiz') {
+      fcView.classList.add('hidden');
+      qzView.classList.remove('hidden');
+      lsView.classList.add('hidden');
+      const qbox = document.getElementById('quiz-box');
+      if (!qbox) return;
+
+      if ((state.weakOnly || (state.searchQuery && state.searchQuery.trim())) && deck.length === 0) {
+        const hasQuery = !!(state.searchQuery && state.searchQuery.trim());
+        const safeQ = escapeHtml(state.searchQuery.trim());
+        qbox.innerHTML = hasQuery
+          ? `<div class="empty-state">
+               <div style="font-size:1rem;font-weight:600">未找到匹配单词 🔍</div>
+               <div class="text-xs text-muted">当前搜索词 “${safeQ}” 在该分组下无匹配项</div>
+               <button id="clear-search-btn" type="button" class="btn btn-sm btn-ghost">清空搜索</button>
+             </div>`
+          : `<div class="empty-state">
+               <div style="font-size:1rem;font-weight:600">错词本目前为空 🎉</div>
+               <div class="text-xs text-muted">点击上方「错词本」关闭筛选，即可继续自测</div>
+             </div>`;
+        const clearBtn = document.getElementById('clear-search-btn');
+        if (clearBtn) {
+          clearBtn.onclick = () => {
+            state.searchQuery = '';
+            const si = document.getElementById('vocab-search');
+            if (si) si.value = '';
+            buildQuizQuestion();
+            persist();
+            renderVocab();
+          };
+        }
+        updateHeaderStats();
+        return;
+      }
+
+      if (!currentQuiz) buildQuizQuestion();
+      const { target, options, answered } = currentQuiz;
+      qbox.innerHTML = `
+        <div class="quiz-prompt-head">
+          <span>高频词义极速测试（答错自动加入错词本）</span>
+          <span class="tag tag-primary">${escapeHtml(target.cat)}</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px;padding:4px 0">
+          <div class="quiz-word">${escapeHtml(target.word)}</div>
+          <div class="word-sub" style="justify-content:flex-start">
+            <span class="ipa">${escapeHtml(target.ipa)}</span>
+            <span class="text-muted">·</span>
+            <span class="pos-group">${renderPosBadges(target.pos, true)}</span>
+          </div>
+        </div>
+        <div class="quiz-options" id="quiz-options"></div>
+        <div id="quiz-feedback" class="quiz-feedback hidden"></div>
+      `;
+
+      const optContainer = document.getElementById('quiz-options');
+      options.forEach((opt, i) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        let cls = 'quiz-opt';
+        if (answered !== null) {
+          if (opt.word === target.word) cls += ' quiz-opt-correct';
+          else if (i === answered) cls += ' quiz-opt-wrong';
+          else cls += ' quiz-opt-dim';
+        }
+        btn.className = cls;
+        btn.innerHTML = `${String.fromCharCode(65 + i)}. ${formatPosText(opt.mean)}`;
+        btn.disabled = answered !== null;
+        btn.onclick = () => {
+          currentQuiz.answered = i;
+          setWordStatus(target.word, opt.word === target.word ? 'mastered' : 'weak');
+          renderVocab();
+        };
+        optContainer.appendChild(btn);
+      });
+
+      if (answered !== null) {
+        const fb = document.getElementById('quiz-feedback');
+        fb.classList.remove('hidden');
+        const correct = options[answered].word === target.word;
+        fb.innerHTML = `
+          <div class="${correct ? 'text-success' : 'text-error'}" style="font-weight:600;font-size:0.875rem">
+            ${correct ? '✓ 回答正确！已标为掌握（自动同步）' : '✗ 已自动加入错词本 · 重点提示：' + formatPosText(target.tip)}
+          </div>
+          <div class="two-col-grid">
+            <div class="info-box"><span class="text-primary" style="font-weight:600">⚡ 秒记：</span>${escapeHtml(target.hook)}</div>
+            <div class="info-box"><span class="text-success" style="font-weight:600">🎬 画面：</span>${escapeHtml(target.scene)}</div>
+            <div class="info-box"><span class="text-primary" style="font-weight:600">🔁 近义：</span>${formatPosText(target.syn)}</div>
+            <div class="info-box"><span class="text-warning" style="font-weight:600">⚠️ 形近：</span>${formatPosText(target.confuse)}</div>
+          </div>
+          <div class="text-xs text-muted">${escapeHtml(target.ex)} — ${escapeHtml(target.cn)}</div>
+          <div>
+            <button id="next-quiz-btn" type="button" class="btn btn-sm btn-primary">下一题 →</button>
+          </div>
+        `;
+        const nextQBtn = document.getElementById('next-quiz-btn');
+        if (nextQBtn) {
+          nextQBtn.onclick = () => {
+            buildQuizQuestion();
+            renderVocab();
+          };
+        }
+      }
+    } else {
+      fcView.classList.add('hidden');
+      qzView.classList.add('hidden');
+      lsView.classList.remove('hidden');
+
+      if (deck.length === 0) {
+        const hasQuery = !!(state.searchQuery && state.searchQuery.trim());
+        const safeQ = escapeHtml(state.searchQuery.trim());
+        lsView.innerHTML = hasQuery
+          ? `<div class="list-row"><div class="empty-state">
+               <div style="font-size:1rem;font-weight:600">未找到匹配单词 🔍</div>
+               <div class="text-xs text-muted">当前搜索词 “${safeQ}” 在该分组下无匹配项</div>
+               <button id="clear-search-btn" type="button" class="btn btn-sm btn-ghost">清空搜索</button>
+             </div></div>`
+          : `<div class="list-row"><div class="empty-state">
+               <div style="font-size:1rem;font-weight:600">错词本目前为空 🎉</div>
+               <div class="text-xs text-muted">点击上方「错词本」关闭筛选，即可浏览全部词表</div>
+             </div></div>`;
+        const clearBtn = document.getElementById('clear-search-btn');
+        if (clearBtn) {
+          clearBtn.onclick = () => {
+            state.searchQuery = '';
+            const si = document.getElementById('vocab-search');
+            if (si) si.value = '';
+            persist();
+            renderVocab();
+          };
+        }
+        updateHeaderStats();
+        return;
+      }
+
+      lsView.innerHTML = '';
+      deck.forEach((item, idx) => {
+        const isMastered = !!state.masteredVocab[item.word];
+        const isWeak = !!state.weakVocab[item.word];
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'list-row';
+        row.innerHTML = `
+          <div class="list-row-top">
+            <div class="list-word-info">
+              <span class="list-word">${escapeHtml(item.word)}</span>
+              <span class="text-xs ipa text-muted">${escapeHtml(item.ipa)}</span>
+              <span class="pos-group">${renderPosBadges(item.pos, false)}</span>
+            </div>
+            <div class="tag-group">
+              <span class="tag tag-primary">${escapeHtml(item.cat)}</span>
+              ${isMastered ? '<span class="tag tag-success">已掌握</span>' : ''}
+              ${isWeak ? '<span class="tag tag-error">错词本</span>' : ''}
+            </div>
+          </div>
+          <div class="list-mean">${formatPosText(item.mean)}</div>
+          <div class="text-xs">⚡ ${escapeHtml(item.hook)}</div>
+          <div class="text-xs text-muted">⚠️ ${formatPosText(item.confuse)}</div>
+        `;
+        row.onclick = () => {
+          state.vocabMode = 'flashcard';
+          state.cardIndex = idx;
+          state.showCardBack = true;
+          persist();
+          renderVocab();
+        };
+        lsView.appendChild(row);
+      });
+    }
+
+    updateHeaderStats();
+  }
+
+  function applyTheme(theme) {
+    const t = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', t);
+    const btn = document.getElementById('theme-toggle-btn');
+    if (btn) btn.textContent = t === 'light' ? '☀️ 浅色' : '🌙 深色';
+  }
+
+  function bindClick(id, fn) {
+    const el = document.getElementById(id);
+    if (el) el.onclick = fn;
+  }
+
+  function bindSyncControls() {
+    const drawer = document.getElementById('sync-drawer');
+    const passInput = document.getElementById('sync-passphrase-input');
+    const feedback = document.getElementById('sync-feedback');
+    const io = document.getElementById('sync-data-io');
+    const backupMsg = document.getElementById('sync-backup-msg');
+
+    if (passInput) passInput.value = state.syncPassphrase || '';
+
+    bindClick('toggle-sync-drawer-btn', () => {
+      if (drawer) drawer.classList.toggle('hidden');
+    });
+
+    bindClick('gen-passphrase-btn', () => {
+      const words = ['cet6', 'spark', 'maple', 'ridge', 'pearl', 'atlas', 'swift', 'crest'];
+      const pick = () => words[Math.floor(Math.random() * words.length)];
+      const code = `${pick()}-${pick()}-${Math.floor(100 + Math.random() * 900)}`;
+      if (passInput) passInput.value = code;
+      if (feedback) feedback.textContent = `已生成随机口令「${code}」，点击「连接并同步」即可启用；然后点击「复制手机同步链接」发给手机端。`;
+    });
+
+    bindClick('connect-sync-btn', () => {
+      const code = passInput ? passInput.value.trim() : '';
+      if (code.length < 4) {
+        if (feedback) feedback.textContent = '⚠️ 同步口令至少需要 4 个字符（建议使用字母+数字组合，如 cet6-2026）。';
+        return;
+      }
+      state.syncPassphrase = code;
+      syncRuntime.serverVersion = 0;
+      persist();
+      if (feedback) {
+        feedback.textContent = `已绑定口令「${maskPassphrase(code)}」，正在与云端合并进度…`;
+      }
+      startSyncLoop();
+    });
+
+    bindClick('disconnect-sync-btn', () => {
+      state.syncPassphrase = '';
+      syncRuntime.serverVersion = 0;
+      syncRuntime.dirty = false;
+      stopSyncLoop();
+      persist();
+      if (passInput) passInput.value = '';
+      if (feedback) feedback.textContent = '已断开云端同步，后续进度仅保存在本地浏览器。';
+      renderSyncStatus();
+    });
+
+    bindClick('sync-now-btn', () => {
+      syncWithServer({ forcePush: true });
+    });
+
+    bindClick('copy-sync-link-btn', async () => {
+      if (!state.syncPassphrase) return;
+      const snap = encodeUrlSnapshot(state.wordLog);
+      let link = `${location.origin}${location.pathname}#sync=${encodeURIComponent(state.syncPassphrase)}`;
+      if (snap) link += `&d=${encodeURIComponent(snap)}`;
+      let copied = false;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(link);
+          copied = true;
+        }
+      } catch {}
+      if (drawer && drawer.classList.contains('hidden')) drawer.classList.remove('hidden');
+      if (feedback) {
+        feedback.innerHTML = copied
+          ? `✓ 已复制手机直连链接${snap ? '（已附带全部进度快照）' : ''}！直接发到手机微信/Safari 打开即可秒同步并加入实时通道：<br><code>${escapeHtml(link)}</code>`
+          : `请手动复制下方链接到手机浏览器打开：<br><code>${escapeHtml(link)}</code>`;
+      }
+    });
+
+    bindClick('export-progress-btn', async () => {
+      if (!io) return;
+      const payload = JSON.stringify({ v: 2, wordLog: state.wordLog });
+      io.value = payload;
+      io.focus();
+      io.select();
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(payload);
+      } catch {}
+      if (backupMsg) backupMsg.textContent = `✓ 已导出（共 ${Object.keys(state.wordLog).length} 条记录）`;
+    });
+
+    bindClick('import-progress-btn', () => {
+      if (!io) return;
+      try {
+        const parsed = JSON.parse((io.value || '').trim());
+        if (!isPlainObject(parsed)) throw new Error('Invalid');
+        let incoming = {};
+        if (isPlainObject(parsed.wordLog)) {
+          incoming = sanitizeWordLog(parsed.wordLog);
+        } else {
+          const ts = monotonicTs();
+          if (Array.isArray(parsed.m)) parsed.m.forEach(w => { if (VALID_WORDS.has(w)) incoming[w] = { s: 'mastered', ts }; });
+          if (Array.isArray(parsed.w)) parsed.w.forEach(w => { if (VALID_WORDS.has(w) && !incoming[w]) incoming[w] = { s: 'weak', ts }; });
+        }
+        const res = mergeWordLogs(state.wordLog, incoming);
+        applyMergedWordLog(res.merged, true);
+        scheduleSyncPush(60);
+        if (backupMsg) backupMsg.textContent = `✓ 已导入合并（当前已掌握 ${Object.keys(state.masteredVocab).length} 词）`;
+      } catch {
+        if (backupMsg) backupMsg.textContent = '✗ 备份 JSON 格式无效，请检查粘贴内容';
       }
     });
   }
 
-  function registerServiceWorker() {
-    if ("serviceWorker" in navigator && (window.location.protocol === "https:" || window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")) {
-      navigator.serviceWorker.register("./sw.js").catch(() => {});
-    }
+  function applyHashRoomIfPresent() {
+    const hash = window.location.hash || '';
+    if (!hash || (!hash.includes('sync=') && !hash.includes('room='))) return;
+    try {
+      const params = new URLSearchParams(hash.slice(1));
+      const rawCode = params.get('sync') || params.get('room') || '';
+      const code = rawCode.trim();
+      const snap = params.get('d');
+      let changed = false;
+
+      if (snap) {
+        const decodedSnap = decodeUrlSnapshot(snap);
+        if (decodedSnap) {
+          const res = mergeWordLogs(state.wordLog, decodedSnap);
+          if (res.remoteChangedLocal) {
+            applyMergedWordLog(res.merged, true);
+            syncRuntime.dirty = true;
+            changed = true;
+          }
+        }
+      }
+
+      if (code.length >= 4 && code !== state.syncPassphrase) {
+        state.syncPassphrase = code;
+        syncRuntime.serverVersion = 0;
+        persist();
+        changed = true;
+      }
+
+      if (snap && code.length >= 4) {
+        try {
+          history.replaceState(null, '', `${location.pathname}${location.search}#sync=${encodeURIComponent(code)}`);
+        } catch {}
+      }
+
+      if (changed) renderSyncStatus();
+    } catch {}
   }
 
-  function init() {
-    loadLocalState();
-    applyTheme(state.theme);
-    renderStatsAndCategories();
-    bindEvents();
+  function initApp() {
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then((regs) => {
+        regs.forEach((reg) => reg.unregister());
+      }).catch(() => {});
+    }
+    if (typeof caches !== 'undefined' && caches.keys) {
+      caches.keys().then((keys) => {
+        keys.forEach((k) => { if (k.startsWith('cet6')) caches.delete(k); });
+      }).catch(() => {});
+    }
+
+    const savedTheme = (() => {
+      try { return localStorage.getItem(THEME_STORAGE_KEY); } catch { return null; }
+    })();
+    applyTheme(savedTheme || 'light');
+
+    bindClick('theme-toggle-btn', () => {
+      const cur = document.documentElement.getAttribute('data-theme') || 'light';
+      const next = cur === 'dark' ? 'light' : 'dark';
+      applyTheme(next);
+      try { localStorage.setItem(THEME_STORAGE_KEY, next); } catch {}
+    });
+
+    applyHashRoomIfPresent();
+    window.addEventListener('hashchange', () => {
+      applyHashRoomIfPresent();
+      const passInput = document.getElementById('sync-passphrase-input');
+      if (passInput) passInput.value = state.syncPassphrase || '';
+      startSyncLoop();
+    });
+
+    bindClick('mode-flashcard-btn', () => {
+      state.vocabMode = 'flashcard';
+      persist();
+      renderVocab();
+    });
+    bindClick('mode-quiz-btn', () => {
+      state.vocabMode = 'quiz';
+      buildQuizQuestion();
+      persist();
+      renderVocab();
+    });
+    bindClick('mode-list-btn', () => {
+      state.vocabMode = 'list';
+      persist();
+      renderVocab();
+    });
+    bindClick('toggle-weak-only', () => {
+      state.weakOnly = !state.weakOnly;
+      state.cardIndex = 0;
+      state.showCardBack = false;
+      persist();
+      if (state.vocabMode === 'quiz') buildQuizQuestion();
+      renderVocab();
+    });
+    bindClick('shuffle-vocab-btn', () => {
+      workingDeck = [...workingDeck].sort(() => Math.random() - 0.5);
+      state.cardIndex = 0;
+      state.showCardBack = false;
+      if (state.vocabMode === 'quiz') buildQuizQuestion();
+      renderVocab();
+    });
+    bindClick('prev-card-btn', () => {
+      const len = getFilteredVocab().length;
+      if (!len) return;
+      state.cardIndex = (state.cardIndex - 1 + len) % len;
+      state.showCardBack = false;
+      persist();
+      renderVocab();
+    });
+    bindClick('next-card-btn', () => {
+      const len = getFilteredVocab().length;
+      if (!len) return;
+      state.cardIndex = (state.cardIndex + 1) % len;
+      state.showCardBack = false;
+      persist();
+      renderVocab();
+    });
+    bindClick('clear-mark-btn', () => {
+      const deck = getFilteredVocab();
+      const idx = Math.min(state.cardIndex, Math.max(0, deck.length - 1));
+      const item = deck[idx];
+      if (!item) return;
+      setWordStatus(item.word, 'none');
+      const nextDeck = getFilteredVocab();
+      state.cardIndex = nextDeck.length ? idx % nextDeck.length : 0;
+      persist();
+      renderVocab();
+    });
+    bindClick('mark-weak-btn', () => {
+      const deck = getFilteredVocab();
+      if (!deck.length) return;
+      const idx = Math.min(state.cardIndex, deck.length - 1);
+      const item = deck[idx];
+      if (!item) return;
+      setWordStatus(item.word, 'weak');
+      state.cardIndex = (idx + 1) % deck.length;
+      state.showCardBack = false;
+      persist();
+      renderVocab();
+    });
+    bindClick('mark-known-btn', () => {
+      const deck = getFilteredVocab();
+      if (!deck.length) return;
+      const idx = Math.min(state.cardIndex, deck.length - 1);
+      const item = deck[idx];
+      if (!item) return;
+      setWordStatus(item.word, 'mastered');
+      const nextDeck = getFilteredVocab();
+      state.cardIndex = nextDeck.length
+        ? (state.weakOnly ? idx % nextDeck.length : (idx + 1) % nextDeck.length)
+        : 0;
+      state.showCardBack = false;
+      persist();
+      renderVocab();
+    });
+
+    const vocabSearchInput = document.getElementById('vocab-search');
+    if (vocabSearchInput) {
+      vocabSearchInput.value = state.searchQuery || '';
+      vocabSearchInput.oninput = e => {
+        state.searchQuery = e.target.value;
+        state.cardIndex = 0;
+        state.showCardBack = false;
+        persist();
+        if (state.vocabMode === 'quiz') buildQuizQuestion();
+        renderVocab();
+      };
+    }
+
+    document.addEventListener('keydown', e => {
+      const tag = e.target && e.target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) {
+        return;
+      }
+      if (state.vocabMode !== 'flashcard') return;
+      const deck = getFilteredVocab();
+      if (!deck.length) return;
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        state.cardIndex = (state.cardIndex - 1 + deck.length) % deck.length;
+        state.showCardBack = false;
+        persist();
+        renderVocab();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        state.cardIndex = (state.cardIndex + 1) % deck.length;
+        state.showCardBack = false;
+        persist();
+        renderVocab();
+      } else if (e.code === 'Space' || e.key === ' ') {
+        e.preventDefault();
+        state.showCardBack = !state.showCardBack;
+        persist();
+        renderVocab();
+      }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        syncWithServer({ forcePush: syncRuntime.dirty, pull: true });
+      }
+    });
+    window.addEventListener('online', () => {
+      syncWithServer({ forcePush: syncRuntime.dirty, pull: true });
+    });
+
+    bindSyncControls();
     updateCountdown();
-    setInterval(updateCountdown, 30000);
-    renderActiveView();
-    registerServiceWorker();
-
-    if (window.location.hash.includes("sync=")) {
-      applyHashSyncParams();
-    } else if (state.roomPassphrase) {
-      startSyncForPassphrase(state.roomPassphrase, false);
-    } else {
-      updateSyncUi();
-    }
+    renderVocab();
+    updateHeaderStats();
+    startSyncLoop();
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initApp);
   } else {
-    init();
+    initApp();
   }
-})(typeof globalThis !== "undefined" ? globalThis : this);
+})();
