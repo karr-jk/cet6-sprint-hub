@@ -138,6 +138,7 @@
     showCardBack: false,
     showStoryPanel: false,
     hideStoryHints: false,
+    hideTransEn: false,
     activeStoryIdx: 0,
     syncPassphrase: '',
     lastClockTs: 0
@@ -179,6 +180,7 @@
     s.showCardBack = !!s.showCardBack;
     s.showStoryPanel = s.showStoryPanel === true;
     s.hideStoryHints = !!s.hideStoryHints;
+    s.hideTransEn = !!s.hideTransEn;
     const stIdx = Number(s.activeStoryIdx);
     s.activeStoryIdx = Number.isInteger(stIdx) && stIdx >= 0 ? stIdx : 0;
     s.syncPassphrase = typeof s.syncPassphrase === 'string' ? s.syncPassphrase.trim() : '';
@@ -876,6 +878,40 @@
     });
   }
 
+  const revealedTransKeys = new Set();
+  let lastRenderedTransWord = '';
+
+  function escapeRegExp(str) {
+    return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function highlightTransEn(en, hl, fallbackWord) {
+    const rawEn = String(en || '');
+    const target = String(hl || fallbackWord || '').trim();
+    if (!target) return escapeHtml(rawEn);
+
+    const applyRegex = (re) => {
+      let matched = false;
+      let last = 0;
+      let out = '';
+      rawEn.replace(re, (m, _g1, offset) => {
+        matched = true;
+        out += escapeHtml(rawEn.slice(last, offset));
+        out += `<mark class="trans-hl">${escapeHtml(m)}</mark>`;
+        last = offset + m.length;
+        return m;
+      });
+      if (!matched) return null;
+      out += escapeHtml(rawEn.slice(last));
+      return out;
+    };
+
+    const wordHit = applyRegex(new RegExp(`\\b(${escapeRegExp(target)})\\b`, 'gi'));
+    if (wordHit !== null) return wordHit;
+    const subHit = applyRegex(new RegExp(`(${escapeRegExp(target)})`, 'gi'));
+    return subHit !== null ? subHit : escapeHtml(rawEn);
+  }
+
   let workingDeck = [...VOCAB_BANK];
   function getFilteredVocab() {
     const q = (state.searchQuery || '').trim().toLowerCase();
@@ -889,7 +925,11 @@
         (item.pos && item.pos.toLowerCase().includes(q)) ||
         (item.mean && item.mean.toLowerCase().includes(q)) ||
         (item.syn && item.syn.toLowerCase().includes(q)) ||
-        (item.confuse && item.confuse.toLowerCase().includes(q))
+        (item.confuse && item.confuse.toLowerCase().includes(q)) ||
+        (Array.isArray(item.trans) && item.trans.some(t =>
+          (t.zh && t.zh.toLowerCase().includes(q)) ||
+          (t.en && t.en.toLowerCase().includes(q))
+        ))
       );
     }
     return list;
@@ -1131,14 +1171,46 @@
         state.cardIndex = 0;
       }
       const item = deck[state.cardIndex];
+      if (item.word !== lastRenderedTransWord) {
+        revealedTransKeys.clear();
+        lastRenderedTransWord = item.word;
+      }
       const isMastered = !!state.masteredVocab[item.word];
       const isWeak = !!state.weakVocab[item.word];
       if (clearMarkBtn) clearMarkBtn.classList.toggle('hidden', !isMastered && !isWeak);
 
+      const transList = Array.isArray(item.trans) ? item.trans : [];
+      const transHtml = transList.length
+        ? `<div class="trans-section">
+             <div class="trans-head">
+               <div class="info-box-title text-primary">✍️ 六级汉译英实战（${transList.length}句）</div>
+               <button id="toggle-trans-en-btn" type="button" class="btn trans-toggle-btn ${state.hideTransEn ? 'btn-primary-soft' : 'btn-ghost'}">
+                 ${state.hideTransEn ? '👁 显示英文译文' : '🙈 遮住英文自测'}
+               </button>
+             </div>
+             <div class="trans-list">
+               ${transList.map((t, ti) => {
+                 const tKey = `${item.word}#${ti}`;
+                 const isMasked = state.hideTransEn && !revealedTransKeys.has(tKey);
+                 return `<div class="trans-item">
+                   <div class="trans-zh">
+                     <span class="trans-num">${ti + 1}</span>
+                     <span>${escapeHtml(t.zh)}</span>
+                   </div>
+                   ${
+                     isMasked
+                       ? `<button type="button" data-reveal-trans="${escapeHtml(tKey)}" class="trans-mask-btn">🧠 先自己试译，点击核对参考英文译文 →</button>`
+                       : `<div class="trans-en">${highlightTransEn(t.en, t.hl, item.word)}</div>`
+                   }
+                 </div>`;
+               }).join('')}
+             </div>
+           </div>`
+        : '';
+
       box.innerHTML = `
         <div class="card-meta-row">
           <div class="tag-group">
-            <span class="tag tag-primary">${escapeHtml(item.cat)}</span>
             ${isMastered ? '<span class="tag tag-success">已掌握</span>' : ''}
             ${isWeak ? '<span class="tag tag-error">错词本</span>' : ''}
           </div>
@@ -1190,17 +1262,36 @@
                  </div>
 
                  <div class="example-box">
+                   <div class="info-box-title text-muted">📖 阅读例句</div>
                    <div>${escapeHtml(item.ex)}</div>
                    <div class="text-muted">${escapeHtml(item.cn)}</div>
                  </div>
+
+                 ${transHtml}
                </div>`
             : `<div class="reveal-wrap">
                  <button id="reveal-card-btn" type="button" class="btn btn-md btn-secondary">
-                   👀 翻开卡片：看秒记 · 画面 · 词根 · 排雷
+                   👀 翻开卡片：看秒记 · 词根 · 排雷 · 六级汉译英
                  </button>
                </div>`
         }
       `;
+
+      const toggleTransBtn = document.getElementById('toggle-trans-en-btn');
+      if (toggleTransBtn) {
+        toggleTransBtn.onclick = () => {
+          state.hideTransEn = !state.hideTransEn;
+          revealedTransKeys.clear();
+          persist();
+          renderVocab();
+        };
+      }
+      box.querySelectorAll('[data-reveal-trans]').forEach(btn => {
+        btn.onclick = () => {
+          revealedTransKeys.add(btn.dataset.revealTrans);
+          renderVocab();
+        };
+      });
 
       const revBtn = document.getElementById('reveal-card-btn');
       if (revBtn) {
@@ -1271,7 +1362,6 @@
       qbox.innerHTML = `
         <div class="quiz-prompt-head">
           <span>高频词义极速测试（答错自动加入错词本）</span>
-          <span class="tag tag-primary">${escapeHtml(target.cat)}</span>
         </div>
         <div style="display:flex;flex-direction:column;gap:6px;padding:4px 0">
           <div class="quiz-word">${escapeHtml(target.word)}</div>
@@ -1310,6 +1400,7 @@
         const fb = document.getElementById('quiz-feedback');
         fb.classList.remove('hidden');
         const correct = options[answered].word === target.word;
+        const qTrans = Array.isArray(target.trans) && target.trans[0] ? target.trans[0] : null;
         fb.innerHTML = `
           <div class="${correct ? 'text-success' : 'text-error'}" style="font-weight:600;font-size:0.875rem">
             ${correct ? '✓ 回答正确！已标为掌握（自动同步）' : '✗ 已自动加入错词本 · 重点提示：' + formatPosText(target.tip)}
@@ -1321,6 +1412,15 @@
             <div class="info-box"><span class="text-warning" style="font-weight:600">⚠️ 形近：</span>${formatPosText(target.confuse)}</div>
           </div>
           <div class="text-xs text-muted">${escapeHtml(target.ex)} — ${escapeHtml(target.cn)}</div>
+          ${
+            qTrans
+              ? `<div class="quiz-trans-box">
+                   <div class="text-xs text-primary" style="font-weight:600">✍️ 六级汉译英示例</div>
+                   <div class="text-xs">${escapeHtml(qTrans.zh)}</div>
+                   <div class="text-xs text-muted">${highlightTransEn(qTrans.en, qTrans.hl, target.word)}</div>
+                 </div>`
+              : ''
+          }
           <div>
             <button id="next-quiz-btn" type="button" class="btn btn-sm btn-primary">下一题 →</button>
           </div>
@@ -1393,7 +1493,6 @@
               <span class="pos-group">${renderPosBadges(item.pos, false)}</span>
             </div>
             <div class="tag-group">
-              <span class="tag tag-primary">${escapeHtml(item.cat)}</span>
               ${isMastered ? '<span class="tag tag-success">已掌握</span>' : ''}
               ${isWeak ? '<span class="tag tag-error">错词本</span>' : ''}
             </div>

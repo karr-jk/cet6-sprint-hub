@@ -1318,3 +1318,121 @@ body {
   color: var(--text);
 }
 
+/* CET-6 Translation Practice */
+.trans-section {
+  background-color: color-mix(in srgb, var(--primary) 5%, var(--surface-elevated));
+  border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--border));
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.trans-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.trans-toggle-btn {
+  padding: 4px 10px;
+  font-size: 0.75rem;
+  border-radius: 999px;
+}
+
+.trans-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.trans-item {
+  background-color: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.trans-zh {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.trans-num {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  background-color: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary);
+}
+
+.trans-en {
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  color: var(--text-muted);
+  padding-left: 25px;
+}
+
+@media (min-width: 640px) {
+  .trans-zh,
+  .trans-en {
+    font-size: 0.875rem;
+  }
+}
+
+mark.trans-hl {
+  background-color: color-mix(in srgb, var(--primary) 18%, transparent);
+  color: var(--primary);
+  font-weight: 700;
+  padding: 0 4px;
+  border-radius: 4px;
+}
+
+.trans-mask-btn {
+  align-self: flex-start;
+  margin-left: 25px;
+  background-color: var(--surface-elevated);
+  border: 1px dashed color-mix(in srgb, var(--primary) 42%, var(--border));
+  border-radius: 7px;
+  padding: 6px 11px;
+  font-size: 0.75rem;
+  color: var(--primary);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.trans-mask-btn:hover {
+  background-color: color-mix(in srgb, var(--primary) 12%, var(--surface));
+  border-color: var(--primary);
+}
+
+.quiz-trans-box {
+  background-color: color-mix(in srgb, var(--primary) 5%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--border-subtle));
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  line-height: 1.5;
+}
+
+
