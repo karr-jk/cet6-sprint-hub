@@ -288,6 +288,40 @@
     );
   }
 
+  function encodeWordLogChunks(wordLog, maxBytes = 3500) {
+    const entries = [];
+    for (const [w, entry] of Object.entries(wordLog || {})) {
+      if (!entry || !VOCAB_INDEX_MAP.has(w)) continue;
+      const ts = Math.floor(Number(entry.ts) || 0);
+      if (ts <= 0) continue;
+      entries.push([w, { s: entry.s === 'mastered' ? 'mastered' : entry.s === 'weak' ? 'weak' : 'none', ts }]);
+    }
+    if (!entries.length) return ['v2|'];
+    entries.sort((a, b) => VOCAB_INDEX_MAP.get(a[0]) - VOCAB_INDEX_MAP.get(b[0]));
+
+    const single = encodeWordLogV2(Object.fromEntries(entries));
+    if (single.length <= maxBytes) return [single];
+
+    const chunks = [];
+    let pos = 0;
+    while (pos < entries.length) {
+      let take = Math.min(240, entries.length - pos);
+      let payload = '';
+      while (take > 1) {
+        const subObj = Object.fromEntries(entries.slice(pos, pos + take));
+        payload = encodeWordLogV2(subObj);
+        if (payload.length <= maxBytes) break;
+        take = Math.max(1, Math.floor(take / 2));
+      }
+      if (!payload) {
+        payload = encodeWordLogV2(Object.fromEntries(entries.slice(pos, pos + take)));
+      }
+      chunks.push(payload);
+      pos += take;
+    }
+    return chunks;
+  }
+
   function decodeWordLogV2(rawStr) {
     const str = String(rawStr || '').trim();
     if (!str) return null;
@@ -556,18 +590,25 @@
   }
 
   async function pushNtfy(room, force = false, snapshotToken = state.lastClockTs) {
-    const payload = encodeWordLogV2(state.wordLog);
-    if (!force && payload === syncRuntime.lastPushedPayload) {
+    const chunks = encodeWordLogChunks(state.wordLog, 3500);
+    const fingerprint = chunks.join('\n');
+    if (!force && fingerprint === syncRuntime.lastPushedPayload) {
       if (state.lastClockTs === snapshotToken) syncRuntime.dirty = false;
       syncRuntime.mode = 'live';
       return;
     }
-    const resp = await fetch(`${NTFY_BASE}/${encodeURIComponent(room)}`, {
-      method: 'POST',
-      body: payload
-    });
-    if (!resp.ok) throw new Error(`ntfy push ${resp.status}`);
-    syncRuntime.lastPushedPayload = payload;
+    const endpoint = `${NTFY_BASE}/${encodeURIComponent(room)}`;
+    for (let i = 0; i < chunks.length; i++) {
+      if (i > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 80));
+      }
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        body: chunks[i]
+      });
+      if (!resp.ok) throw new Error(`ntfy push ${resp.status}`);
+    }
+    syncRuntime.lastPushedPayload = fingerprint;
     syncRuntime.lastSyncedAt = Date.now();
     syncRuntime.mode = 'live';
     if (syncRuntime.transport !== 'ntfy-sse') {
