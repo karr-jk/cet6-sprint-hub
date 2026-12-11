@@ -922,6 +922,126 @@
   const revealedTransKeys = new Set();
   let lastRenderedTransWord = '';
 
+  let returnContext = null;
+  let ignoreNextPopstate = false;
+  let returnHighlightTimer = null;
+
+  function captureScrollY() {
+    if (typeof window === 'undefined') return 0;
+    return Number(window.scrollY || window.pageYOffset || 0) || 0;
+  }
+
+  function scrollFlashcardIntoView() {
+    const fcView = document.getElementById('vocab-flashcard-view');
+    if (fcView && typeof fcView.scrollIntoView === 'function') {
+      fcView.scrollIntoView({ block: 'start', behavior: 'auto' });
+    } else if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo(0, 0);
+    }
+  }
+
+  function setReturnContext(ctx) {
+    ignoreNextPopstate = false;
+    returnContext = { ...ctx, pushedHistory: false };
+    try {
+      if (!isFileProtocol() && typeof history !== 'undefined' && typeof history.pushState === 'function') {
+        history.pushState({ cet6ReturnMarker: true }, '', window.location.href);
+        returnContext.pushedHistory = true;
+      }
+    } catch {
+      // ignore pushState failures
+    }
+  }
+
+  function clearReturnContext() {
+    returnContext = null;
+  }
+
+  function renderReturnBar() {
+    const bar = document.getElementById('flashcard-return-bar');
+    if (!bar) return;
+    if (!returnContext || state.vocabMode !== 'flashcard') {
+      bar.classList.add('hidden');
+      bar.innerHTML = '';
+      return;
+    }
+    bar.classList.remove('hidden');
+    bar.innerHTML = `
+      <button id="return-back-btn" type="button" class="btn btn-sm btn-primary-soft return-back-btn">${escapeHtml(returnContext.label)}</button>
+      <span class="return-bar-hint">${escapeHtml(returnContext.hint || '')}</span>
+    `;
+    const backBtn = document.getElementById('return-back-btn');
+    if (backBtn) {
+      backBtn.onclick = () => performReturnBack(false);
+    }
+  }
+
+  function performReturnBack(fromPopstate = false) {
+    if (!returnContext) return;
+    const ctx = returnContext;
+    returnContext = null;
+
+    state.vocabMode = ctx.vocabMode;
+    state.vocabCategory = ctx.vocabCategory;
+    state.weakOnly = ctx.weakOnly;
+    if (ctx.rootFilter) state.rootFilter = ctx.rootFilter;
+    state.searchQuery = typeof ctx.searchQuery === 'string' ? ctx.searchQuery : '';
+
+    const searchInput = document.getElementById('vocab-search');
+    if (searchInput) searchInput.value = state.searchQuery;
+
+    if (ctx.source === 'story') {
+      state.showStoryPanel = true;
+      state.activeStoryIdx = ctx.activeStoryIdx;
+      state.cardIndex = ctx.prevCardIndex;
+      state.showCardBack = ctx.prevShowCardBack;
+    }
+
+    persist();
+    renderVocab();
+
+    const schedule = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
+    schedule(() => {
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        window.scrollTo(0, ctx.scrollY || 0);
+      }
+      let anchor = null;
+      if (ctx.source === 'roots' && ctx.anchorFamilyId) {
+        anchor = document.querySelector(`[data-root-family="${ctx.anchorFamilyId}"]`);
+      } else if (ctx.source === 'list' && ctx.anchorWord) {
+        anchor = document.querySelector(`[data-list-word="${ctx.anchorWord}"]`);
+      } else if (ctx.source === 'story') {
+        anchor = document.getElementById('vocab-story-panel');
+      }
+      if (anchor) {
+        if (returnHighlightTimer) clearTimeout(returnHighlightTimer);
+        if (anchor.classList) {
+          anchor.classList.add('is-return-highlight');
+          returnHighlightTimer = setTimeout(() => {
+            if (anchor.classList) anchor.classList.remove('is-return-highlight');
+          }, 1500);
+        }
+        let needCenter = (ctx.scrollY || 0) === 0;
+        if (!needCenter && typeof anchor.getBoundingClientRect === 'function') {
+          const rect = anchor.getBoundingClientRect();
+          const vh = (typeof window !== 'undefined' && window.innerHeight) || 800;
+          if (rect.bottom < 0 || rect.top > vh) needCenter = true;
+        }
+        if (needCenter && typeof anchor.scrollIntoView === 'function') {
+          anchor.scrollIntoView({ block: 'center', behavior: 'auto' });
+        }
+      }
+    });
+
+    if (!fromPopstate && ctx.pushedHistory && typeof history !== 'undefined' && history.state && history.state.cet6ReturnMarker && typeof history.back === 'function') {
+      ignoreNextPopstate = true;
+      setTimeout(() => {
+        ignoreNextPopstate = false;
+      }, 250);
+      history.back();
+    }
+  }
+
   function escapeRegExp(str) {
     return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
@@ -1077,6 +1197,22 @@
     panel.querySelectorAll('.story-word-btn').forEach(btn => {
       btn.onclick = () => {
         const targetWord = btn.dataset.word;
+        setReturnContext({
+          source: 'story',
+          label: '← 返回剧情串记',
+          hint: `回到「${activeStory.title}」（可按 Esc 或浏览器返回）`,
+          vocabMode: state.vocabMode === 'flashcard' ? 'flashcard' : state.vocabMode,
+          vocabCategory: state.vocabCategory,
+          weakOnly: state.weakOnly,
+          rootFilter: state.rootFilter,
+          searchQuery: state.searchQuery,
+          scrollY: captureScrollY(),
+          showStoryPanel: true,
+          activeStoryIdx: activeIdx,
+          prevCardIndex: state.cardIndex,
+          prevShowCardBack: state.showCardBack,
+          anchorWord: targetWord
+        });
         state.vocabCategory = '全部词库';
         state.weakOnly = false;
         state.searchQuery = '';
@@ -1089,6 +1225,7 @@
         state.showCardBack = true;
         persist();
         renderVocab();
+        scrollFlashcardIntoView();
       };
     });
   }
@@ -1138,6 +1275,7 @@
     }
 
     renderVocabStory();
+    renderReturnBar();
 
     const fcView = document.getElementById('vocab-flashcard-view');
     const qzView = document.getElementById('vocab-quiz-view');
@@ -1526,6 +1664,8 @@
         const row = document.createElement('button');
         row.type = 'button';
         row.className = 'list-row';
+        row.setAttribute('data-list-word', item.word);
+        row.dataset.listWord = item.word;
         row.innerHTML = `
           <div class="list-row-top">
             <div class="list-word-info">
@@ -1543,11 +1683,24 @@
           <div class="text-xs text-muted">⚠️ ${formatPosText(item.confuse)}</div>
         `;
         row.onclick = () => {
+          setReturnContext({
+            source: 'list',
+            label: '← 返回词表总览',
+            hint: `回到「${item.word}」所在列表位置（可按 Esc 或浏览器返回）`,
+            vocabMode: 'list',
+            vocabCategory: state.vocabCategory,
+            weakOnly: state.weakOnly,
+            rootFilter: state.rootFilter,
+            searchQuery: state.searchQuery,
+            scrollY: captureScrollY(),
+            anchorWord: item.word
+          });
           state.vocabMode = 'flashcard';
           state.cardIndex = idx;
           state.showCardBack = true;
           persist();
           renderVocab();
+          scrollFlashcardIntoView();
         };
         lsView.appendChild(row);
       });
@@ -1651,6 +1804,7 @@
         const famMastered = fam.words.filter(w => state.masteredVocab[w]).length;
         const famWeak = fam.words.filter(w => state.weakVocab[w]).length;
 
+        const famLabel = `${fam.root} · ${fam.meaning}`;
         const chipsHtml = orderedWords.map(w => {
           const item = VOCAB_BY_WORD.get(w);
           const isM = !!state.masteredVocab[w];
@@ -1658,7 +1812,7 @@
           const statusCls = isM ? ' is-mastered' : isW ? ' is-weak' : '';
           const icon = isM ? '✓ ' : isW ? '⚠ ' : '';
           const shortMean = item ? shortChineseMean(item.mean) : '';
-          return `<button type="button" data-root-word="${escapeHtml(w)}" class="root-word-chip${statusCls}" title="点击查看 ${escapeHtml(w)} 完整记忆卡">
+          return `<button type="button" data-root-word="${escapeHtml(w)}" data-root-family="${escapeHtml(fam.id)}" data-root-label="${escapeHtml(famLabel)}" class="root-word-chip${statusCls}" title="点击查看 ${escapeHtml(w)} 完整记忆卡">
             <span class="root-chip-word">${icon}${escapeHtml(w)}</span>
             <span class="root-chip-mean">${escapeHtml(shortMean)}</span>
           </button>`;
@@ -1675,7 +1829,7 @@
         }
 
         return `
-          <article class="root-card">
+          <article class="root-card" data-root-family="${escapeHtml(fam.id)}">
             <div class="root-card-head">
               <div class="root-title-group">
                 <span class="root-badge">${escapeHtml(fam.root)}</span>
@@ -1709,6 +1863,21 @@
       btn.onclick = () => {
         const targetWord = btn.dataset.rootWord;
         if (!VOCAB_BY_WORD.has(targetWord)) return;
+        setReturnContext({
+          source: 'roots',
+          label: '← 返回词根家族',
+          hint: btn.dataset.rootLabel
+            ? `回到「${btn.dataset.rootLabel}」原位置（可按 Esc 或浏览器返回）`
+            : '回到词根家族原位置（可按 Esc 或浏览器返回）',
+          vocabMode: 'roots',
+          vocabCategory: state.vocabCategory,
+          weakOnly: state.weakOnly,
+          rootFilter: state.rootFilter,
+          searchQuery: state.searchQuery,
+          scrollY: captureScrollY(),
+          anchorFamilyId: btn.dataset.rootFamily || '',
+          anchorWord: targetWord
+        });
         if ((state.vocabCategory === '错词本' || state.weakOnly) && !state.weakVocab[targetWord]) {
           state.vocabCategory = '全部词库';
           state.weakOnly = false;
@@ -1723,6 +1892,7 @@
         state.showCardBack = true;
         persist();
         renderVocab();
+        scrollFlashcardIntoView();
       };
     });
 
@@ -1949,22 +2119,26 @@
     });
 
     bindClick('mode-flashcard-btn', () => {
+      clearReturnContext();
       state.vocabMode = 'flashcard';
       persist();
       renderVocab();
     });
     bindClick('mode-quiz-btn', () => {
+      clearReturnContext();
       state.vocabMode = 'quiz';
       buildQuizQuestion();
       persist();
       renderVocab();
     });
     bindClick('mode-list-btn', () => {
+      clearReturnContext();
       state.vocabMode = 'list';
       persist();
       renderVocab();
     });
     bindClick('mode-roots-btn', () => {
+      clearReturnContext();
       state.vocabMode = 'roots';
       persist();
       renderVocab();
@@ -2050,6 +2224,11 @@
         return;
       }
       if (state.vocabMode !== 'flashcard') return;
+      if (e.key === 'Escape' && returnContext) {
+        e.preventDefault();
+        performReturnBack(false);
+        return;
+      }
       const deck = getFilteredVocab();
       if (!deck.length) return;
       if (e.key === 'ArrowLeft') {
@@ -2079,6 +2258,15 @@
     });
     window.addEventListener('online', () => {
       syncWithServer({ forcePush: syncRuntime.dirty, pull: true });
+    });
+    window.addEventListener('popstate', () => {
+      if (ignoreNextPopstate) {
+        ignoreNextPopstate = false;
+        return;
+      }
+      if (returnContext && state.vocabMode === 'flashcard') {
+        performReturnBack(true);
+      }
     });
 
     bindSyncControls();

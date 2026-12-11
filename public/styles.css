@@ -1435,4 +1435,35 @@ mark.trans-hl {
   line-height: 1.5;
 }
 
+/* Return-back bar & anchor highlight */
+.return-bar {
+  position: sticky;
+  top: 8px;
+  z-index: 20;
+  background-color: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(8px);
+  border: 1px solid color-mix(in srgb, var(--primary) 32%, var(--border));
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-shadow: var(--shadow-card);
+}
 
+.return-back-btn {
+  font-weight: 600;
+}
+
+.return-bar-hint {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.is-return-highlight {
+  border-color: var(--primary) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent);
+  transition: box-shadow 0.3s ease, border-color 0.3s ease;
+}
